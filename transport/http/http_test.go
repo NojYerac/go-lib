@@ -157,9 +157,11 @@ var _ = Describe("server", func() {
 			BeforeEach(func() {
 				req = httptest.NewRequest(http.MethodGet, "/api/panic", http.NoBody)
 			})
-			It("returns error", func() {
+			It("returns a generic 500 without leaking the panic value", func() {
 				Expect(w.Code).To(Equal(http.StatusInternalServerError))
-				Expect(body).To(Equal("[PANIC RECOVER] mock panic"))
+				Expect(body).To(Equal(http.StatusText(http.StatusInternalServerError)))
+				Expect(body).NotTo(ContainSubstring("mock panic"))
+				Expect(body).NotTo(ContainSubstring("PANIC RECOVER"))
 			})
 		})
 	})

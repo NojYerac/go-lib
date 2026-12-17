@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ func NewServer(c *Configuration, opts ...Option) Server {
 	for _, applyOpt := range opts {
 		applyOpt(s)
 	}
-	s.middleware = append(s.middleware, s.telemetryMiddleware(), panicHandler)
+	s.middleware = append(s.middleware, s.telemetryMiddleware(), s.panicHandler())
 	s.mux.HandleFunc("/livez", pingHandler)
 	s.mux.HandleFunc("/version", versionHandler)
 	if s.metricsHandler != nil {
@@ -110,16 +111,24 @@ func NewServer(c *Configuration, opts ...Option) Server {
 	return s
 }
 
-func panicHandler(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if err := recover(); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte("[PANIC RECOVER] " + fmt.Sprint(err)))
-			}
-		}()
-		next.ServeHTTP(w, r)
-	})
+// panicHandler recovers from handler panics. The panic value and stack are
+// logged server-side only; clients receive a generic 500 body.
+func (s *server) panicHandler() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				if err := recover(); err != nil {
+					s.logger.WithFields(logrus.Fields{
+						"panic": fmt.Sprint(err),
+						"stack": string(debug.Stack()),
+					}).Error("recovered from panic in HTTP handler")
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(http.StatusText(http.StatusInternalServerError)))
+				}
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 type loggingResponseWriter struct {
