@@ -28,9 +28,12 @@ var _ = Describe("", func() {
 		BeforeEach(func() {
 			buff = bytes.NewBuffer(make([]byte, 0, 2048<<2))
 			srv = mockOtlpSrv(port, buff)
+			// Bind synchronously so the listener is accepting before the spec runs.
+			ln, err := net.Listen("tcp", srv.Addr)
+			Expect(err).NotTo(HaveOccurred())
 			go func() {
 				defer GinkgoRecover()
-				if err := srv.ListenAndServe(); err != nil {
+				if err := srv.Serve(ln); err != nil {
 					Expect(err).To(MatchError(http.ErrServerClosed))
 				}
 			}()
