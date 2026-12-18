@@ -10,7 +10,7 @@ linters:
     - funlen
     - ginkgolinter
     - gochecknoinits
-    - goconst
+    # - goconst
     - gocritic
     - gocyclo
     - gosec

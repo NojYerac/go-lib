@@ -48,7 +48,7 @@ type configLoader struct {
 func (c *configLoader) RegisterConfig(conf interface{}) error {
 	c.configs = append(c.configs, conf)
 	rv := reflect.ValueOf(conf)
-	if rv.Kind() != reflect.Ptr || rv.Elem().Kind() != reflect.Struct {
+	if rv.Kind() != reflect.Pointer || rv.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("expected pointer to struct, but got %t", conf)
 	}
 	rv = rv.Elem()
