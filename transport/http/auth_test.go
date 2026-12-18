@@ -14,6 +14,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+const (
+	testSubject = "user-1"
+)
+
 type validatorStub struct {
 	claims *auth.Claims
 	err    error
@@ -39,7 +43,7 @@ var _ = Describe("Auth middleware", func() {
 	}
 
 	BeforeEach(func() {
-		stubVal = &validatorStub{claims: &auth.Claims{Subject: "user-1", Roles: []string{"reader"}}}
+		stubVal = &validatorStub{claims: &auth.Claims{Subject: testSubject, Roles: []string{"reader"}}}
 		policies := authz.NewPolicyMap()
 		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/protected"), authz.RequireAny("reader"))
 
@@ -86,7 +90,7 @@ var _ = Describe("Auth middleware", func() {
 	})
 
 	It("returns 403 when role requirement fails", func() {
-		stubVal.claims = &auth.Claims{Subject: "user-1", Roles: []string{"viewer"}}
+		stubVal.claims = &auth.Claims{Subject: testSubject, Roles: []string{"viewer"}}
 		req := httptest.NewRequest(http.MethodGet, "/api/protected", http.NoBody)
 		req.Header.Set("Authorization", "Bearer mock-token")
 		code, body := doRequest(req)
@@ -101,7 +105,7 @@ var _ = Describe("Auth middleware", func() {
 		code, body := doRequest(req)
 
 		Expect(code).To(Equal(http.StatusOK))
-		Expect(body).To(Equal("user-1"))
+		Expect(body).To(Equal(testSubject))
 	})
 
 	It("maps unknown validator errors to 401", func() {

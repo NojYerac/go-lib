@@ -7,10 +7,15 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+const (
+	logLevelInfo  = "info"
+	logLevelFatal = "fatal"
+)
+
 func NewConfiguration() *Configuration {
 	return &Configuration{
 		ServiceName: version.GetVersion().Name,
-		LogLevel:    "info",
+		LogLevel:    logLevelInfo,
 	}
 }
 
@@ -24,13 +29,13 @@ func levelFromString(level string) logrus.Level {
 	switch level {
 	case "debug":
 		return logrus.DebugLevel
-	case "info":
+	case logLevelInfo:
 		return logrus.InfoLevel
 	case "warn":
 		return logrus.WarnLevel
 	case "error":
 		return logrus.ErrorLevel
-	case "fatal":
+	case logLevelFatal:
 		return logrus.FatalLevel
 	case "panic":
 		return logrus.PanicLevel

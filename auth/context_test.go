@@ -8,10 +8,14 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+const (
+	testRoleReader = "reader"
+)
+
 var _ = Describe("Context", func() {
 	It("stores and loads claims", func() {
 		base := context.Background()
-		in := &Claims{Subject: "user-1", Roles: []string{"reader"}}
+		in := &Claims{Subject: "user-1", Roles: []string{testRoleReader}}
 
 		ctx := WithClaims(base, in)
 		out, ok := FromContext(ctx)

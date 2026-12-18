@@ -59,5 +59,5 @@ func FromContext(ctx context.Context) logrus.FieldLogger {
 var TestConfig = &Configuration{
 	ServiceName:  "testing",
 	HumanFrendly: true,
-	LogLevel:     "fatal",
+	LogLevel:     logLevelFatal,
 }

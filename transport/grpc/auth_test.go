@@ -14,6 +14,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const (
+	testSubject    = "user-1"
+	testFullMethod = "/svc.Example/Read"
+)
+
 type grpcValidatorStub struct {
 	claims *auth.Claims
 	err    error
@@ -60,9 +65,9 @@ var _ = Describe("Auth interceptors", func() {
 	)
 
 	BeforeEach(func() {
-		validator = &grpcValidatorStub{claims: &auth.Claims{Subject: "user-1", Roles: []string{"reader"}}}
+		validator = &grpcValidatorStub{claims: &auth.Claims{Subject: testSubject, Roles: []string{"reader"}}}
 		policies = authz.NewPolicyMap()
-		policies.Set(authz.GRPCOperation("/svc.Example/Read"), authz.RequireAny("reader"))
+		policies.Set(authz.GRPCOperation(testFullMethod), authz.RequireAny("reader"))
 	})
 
 	Describe("AuthServerOptions", func() {
@@ -98,7 +103,7 @@ var _ = Describe("Auth interceptors", func() {
 			_, err := interceptor(
 				context.Background(),
 				nil,
-				&grpc.UnaryServerInfo{FullMethod: "/svc.Example/Read"},
+				&grpc.UnaryServerInfo{FullMethod: testFullMethod},
 				func(context.Context, any) (any, error) { return nil, nil },
 			)
 
@@ -106,14 +111,14 @@ var _ = Describe("Auth interceptors", func() {
 		})
 
 		It("returns permission denied for insufficient roles", func() {
-			validator.claims = &auth.Claims{Subject: "user-1", Roles: []string{"viewer"}}
+			validator.claims = &auth.Claims{Subject: testSubject, Roles: []string{"viewer"}}
 			interceptor := AuthUnaryServerInterceptor(validator, policies)
 			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer token"))
 
 			_, err := interceptor(
 				ctx,
 				nil,
-				&grpc.UnaryServerInfo{FullMethod: "/svc.Example/Read"},
+				&grpc.UnaryServerInfo{FullMethod: testFullMethod},
 				func(context.Context, any) (any, error) { return nil, nil },
 			)
 
@@ -127,11 +132,11 @@ var _ = Describe("Auth interceptors", func() {
 			_, err := interceptor(
 				ctx,
 				nil,
-				&grpc.UnaryServerInfo{FullMethod: "/svc.Example/Read"},
+				&grpc.UnaryServerInfo{FullMethod: testFullMethod},
 				func(handlerCtx context.Context, _ any) (any, error) {
 					claims, ok := auth.FromContext(handlerCtx)
 					Expect(ok).To(BeTrue())
-					Expect(claims.Subject).To(Equal("user-1"))
+					Expect(claims.Subject).To(Equal(testSubject))
 					return nil, nil
 				},
 			)
@@ -149,11 +154,11 @@ var _ = Describe("Auth interceptors", func() {
 			err := interceptor(
 				nil,
 				stream,
-				&grpc.StreamServerInfo{FullMethod: "/svc.Example/Read"},
+				&grpc.StreamServerInfo{FullMethod: testFullMethod},
 				func(_ any, wrapped grpc.ServerStream) error {
 					claims, ok := auth.FromContext(wrapped.Context())
 					Expect(ok).To(BeTrue())
-					Expect(claims.Subject).To(Equal("user-1"))
+					Expect(claims.Subject).To(Equal(testSubject))
 					return nil
 				},
 			)
@@ -168,7 +173,7 @@ var _ = Describe("Auth interceptors", func() {
 			err := interceptor(
 				nil,
 				stream,
-				&grpc.StreamServerInfo{FullMethod: "/svc.Example/Read"},
+				&grpc.StreamServerInfo{FullMethod: testFullMethod},
 				func(_ any, _ grpc.ServerStream) error { return nil },
 			)
 

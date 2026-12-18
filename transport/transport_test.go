@@ -24,6 +24,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const (
+	testHostAny     = "0.0.0.0"
+	testEchoMessage = "echo"
+)
+
 var _ = Describe("transport", func() {
 	var (
 		// clientCAs *x509.CertPool
@@ -52,7 +57,7 @@ var _ = Describe("transport", func() {
 		BeforeEach(func() {
 			config = &Configuration{
 				NoTLS:    true,
-				Hostname: "0.0.0.0",
+				Hostname: testHostAny,
 				Port:     "9998",
 			}
 
@@ -133,7 +138,7 @@ var _ = Describe("transport", func() {
 			defer cc.Close()
 
 			client := pb.NewEchoClient(cc)
-			_, callErr := client.UnaryEcho(context.Background(), &pb.EchoRequest{Message: "echo"})
+			_, callErr := client.UnaryEcho(context.Background(), &pb.EchoRequest{Message: testEchoMessage})
 			Expect(status.Code(callErr)).To(Equal(codes.Unauthenticated))
 		})
 
@@ -147,9 +152,9 @@ var _ = Describe("transport", func() {
 
 			client := pb.NewEchoClient(cc)
 			rpcCtx := metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer good"))
-			res, callErr := client.UnaryEcho(rpcCtx, &pb.EchoRequest{Message: "echo"})
+			res, callErr := client.UnaryEcho(rpcCtx, &pb.EchoRequest{Message: testEchoMessage})
 			Expect(callErr).NotTo(HaveOccurred())
-			Expect(res.Message).To(Equal("echo"))
+			Expect(res.Message).To(Equal(testEchoMessage))
 		})
 	})
 	AfterEach(func() {
@@ -160,7 +165,7 @@ var _ = Describe("transport", func() {
 		BeforeEach(func() {
 			config = &Configuration{
 				NoTLS:    true,
-				Hostname: "0.0.0.0",
+				Hostname: testHostAny,
 				Port:     "9999",
 			}
 			h = http.NewServer(&http.Configuration{})
@@ -202,16 +207,16 @@ var _ = Describe("transport", func() {
 			defer cc.Close()
 
 			client := pb.NewEchoClient(cc)
-			res, err := client.UnaryEcho(ctx, &pb.EchoRequest{Message: "echo"})
+			res, err := client.UnaryEcho(ctx, &pb.EchoRequest{Message: testEchoMessage})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(res.Message).To(Equal("echo"))
+			Expect(res.Message).To(Equal(testEchoMessage))
 		})
 	})
 
 	Context("NewServer with TLS", func() {
 		BeforeEach(func() {
 			config = &Configuration{
-				Hostname: "0.0.0.0",
+				Hostname: testHostAny,
 				Port:     "9999",
 				PubCert:  "testdata/pub.crt",
 				PrivKey:  "testdata/priv.key",
@@ -253,9 +258,9 @@ var _ = Describe("transport", func() {
 			defer cc.Close()
 
 			client := pb.NewEchoClient(cc)
-			res, err := client.UnaryEcho(ctx, &pb.EchoRequest{Message: "echo"})
+			res, err := client.UnaryEcho(ctx, &pb.EchoRequest{Message: testEchoMessage})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(res.Message).To(Equal("echo"))
+			Expect(res.Message).To(Equal(testEchoMessage))
 		})
 	})
 })
