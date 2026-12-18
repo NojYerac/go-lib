@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -65,11 +67,14 @@ func (db *database) Open(ctx context.Context) error {
 // Close releases the connection
 func (db *database) Close() error {
 	db.o.l.Debug("close connection")
+	var unregErr error
 	if db.o.reg != nil {
-		_ = db.o.reg.Unregister()
+		if err := db.o.reg.Unregister(); err != nil {
+			unregErr = fmt.Errorf("unregister metrics callback: %w", err)
+		}
 		db.o.reg = nil
 	}
-	return db.conn.Close()
+	return errors.Join(unregErr, db.conn.Close())
 }
 
 // Begin starts a transaction
