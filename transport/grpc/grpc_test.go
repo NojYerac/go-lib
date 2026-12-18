@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 
 	"github.com/nojyerac/go-lib/health"
 	"github.com/nojyerac/go-lib/log"
@@ -26,7 +27,7 @@ const (
 	bufSz        = 1024 * 1024
 )
 
-var b = bytes.NewBuffer(make([]byte, 0, 1024))
+var b = newSafeBuf(bytes.NewBuffer(make([]byte, 0, 1024)))
 
 var _ = BeforeSuite(func() {
 	version.SetServiceName("test")
@@ -46,11 +47,13 @@ var _ = Describe("grpc", func() {
 		c          pb.EchoClient
 		req        *pb.EchoRequest
 		res        *pb.EchoResponse
+		sCtx       context.Context
 		ctx        context.Context
 		cancel     context.CancelFunc
 	)
 	BeforeEach(func() {
-		ctx, cancel = context.WithCancel(context.Background())
+		ctx = context.Background()
+		sCtx, cancel = context.WithCancel(ctx)
 		listener = bufconn.Listen(bufSz)
 		grpcServer = NewServer(func(s *grpc.Server) {
 			pb.RegisterEchoServer(s, &server{})
@@ -76,7 +79,7 @@ var _ = Describe("grpc", func() {
 		}()
 		go func() {
 			defer GinkgoRecover()
-			Expect(hc.Start(ctx)).To(MatchError(context.Canceled))
+			Expect(hc.Start(sCtx)).To(MatchError(context.Canceled))
 		}()
 	})
 	AfterEach(func() {
@@ -146,6 +149,8 @@ var _ = Describe("grpc", func() {
 		})
 		JustBeforeEach(func() {
 			res, err = c.UnaryEcho(ctx, req)
+		})
+		AfterEach(func() {
 		})
 		It("generates a request id", func() {
 			Expect(err).NotTo(HaveOccurred())
@@ -219,4 +224,33 @@ func (*server) BidirectionalStreamingEcho(srv pb.Echo_BidirectionalStreamingEcho
 			return err
 		}
 	}
+}
+
+type safeBuf struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func newSafeBuf(w io.Writer) *safeBuf {
+	return &safeBuf{w: w}
+}
+
+func (sw *safeBuf) Write(p []byte) (int, error) {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	return sw.w.Write(p)
+}
+
+func (sw *safeBuf) Reset() {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	s := sw.w.(*bytes.Buffer)
+	s.Reset()
+}
+
+func (sw *safeBuf) String() string {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	s := sw.w.(*bytes.Buffer)
+	return s.String()
 }
