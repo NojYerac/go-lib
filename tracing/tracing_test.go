@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nojyerac/go-lib/tracing"
@@ -21,12 +22,12 @@ var _ = Describe("", func() {
 	Describe("otlp", func() {
 		var (
 			srv          *http.Server
-			buff         *bytes.Buffer
+			buff         *syncBuffer
 			listener     net.Listener
 			otlpEndpoint string
 		)
 		BeforeEach(func() {
-			buff = bytes.NewBuffer(make([]byte, 0, 2048<<2))
+			buff = &syncBuffer{}
 			var err error
 			listener, err = net.Listen("tcp4", "127.0.0.1:0")
 			Expect(err).NotTo(HaveOccurred())
@@ -72,7 +73,7 @@ var _ = Describe("", func() {
 					span2.End()
 					span1.End()
 				}
-				time.Sleep(100 * time.Millisecond)
+				Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
 				err = starter.Shutdown(ctx)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(buff.String()).To(And(
@@ -86,7 +87,32 @@ var _ = Describe("", func() {
 	})
 })
 
-func mockOtlpSrv(buff *bytes.Buffer) *http.Server {
+// syncBuffer is a bytes.Buffer safe for concurrent use: the mock OTLP server
+// writes from its handler goroutine while the test reads and resets it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *syncBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func mockOtlpSrv(buff *syncBuffer) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(buff, "received request: %+v\n", r)
