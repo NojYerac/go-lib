@@ -14,23 +14,27 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-const port = "9999"
-
 var _ = Describe("", func() {
 	It("", func() {
 		Expect(true).To(BeTrue())
 	})
 	Describe("otlp", func() {
 		var (
-			srv  *http.Server
-			buff *bytes.Buffer
+			srv          *http.Server
+			buff         *bytes.Buffer
+			listener     net.Listener
+			otlpEndpoint string
 		)
 		BeforeEach(func() {
 			buff = bytes.NewBuffer(make([]byte, 0, 2048<<2))
-			srv = mockOtlpSrv(port, buff)
+			var err error
+			listener, err = net.Listen("tcp4", "127.0.0.1:0")
+			Expect(err).NotTo(HaveOccurred())
+			otlpEndpoint = listener.Addr().String()
+			srv = mockOtlpSrv(buff)
 			go func() {
 				defer GinkgoRecover()
-				if err := srv.ListenAndServe(); err != nil {
+				if err := srv.Serve(listener); err != nil {
 					Expect(err).To(MatchError(http.ErrServerClosed))
 				}
 			}()
@@ -43,7 +47,7 @@ var _ = Describe("", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 		It("is testable", func() {
-			req, err := http.NewRequest("GET", "http://localhost:9999/v1", http.NoBody)
+			req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/v1", otlpEndpoint), http.NoBody)
 			Expect(err).NotTo(HaveOccurred())
 			res, err := http.DefaultClient.Do(req)
 			Expect(err).NotTo(HaveOccurred())
@@ -56,7 +60,7 @@ var _ = Describe("", func() {
 				defer cancel()
 				tp, starter := tracing.NewTracerProvider(&tracing.Configuration{
 					ExporterType: "otlp_http",
-					OtlpEndpoint: "localhost:9999",
+					OtlpEndpoint: otlpEndpoint,
 					SampleRatio:  1,
 				})
 				err := starter.Start(ctx)
@@ -82,7 +86,7 @@ var _ = Describe("", func() {
 	})
 })
 
-func mockOtlpSrv(port string, buff *bytes.Buffer) *http.Server {
+func mockOtlpSrv(buff *bytes.Buffer) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(buff, "received request: %+v\n", r)
@@ -92,7 +96,6 @@ func mockOtlpSrv(port string, buff *bytes.Buffer) *http.Server {
 		_, _ = w.Write([]byte("ok"))
 	})
 	return &http.Server{
-		Addr:                         net.JoinHostPort("localhost", port),
 		Handler:                      mux,
 		DisableGeneralOptionsHandler: true,
 		ReadHeaderTimeout:            time.Second,

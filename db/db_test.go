@@ -54,6 +54,7 @@ var _ = Describe("Database", func() {
 		It("should ping the db", func() {
 			sqlMock.ExpectPing()
 			go func() {
+				defer GinkgoRecover()
 				Expect(h.Start(ctx)).To(Equal(context.Canceled))
 			}()
 			Expect(h.Passed()).To(BeTrue())
@@ -123,6 +124,10 @@ var _ = Describe("Database", func() {
 		It("Returns a Tx interface", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tx).ToNot(BeNil())
+
+			// prevent race condition by committing before other tests run
+			sqlMock.ExpectCommit()
+			Expect(tx.Commit(opCtx)).To(Succeed())
 		})
 		Describe("Commit", func() {
 			It("issues a commit", func() {
