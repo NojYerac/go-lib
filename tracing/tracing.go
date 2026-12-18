@@ -2,6 +2,8 @@ package tracing
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 
 	"go.opentelemetry.io/otel"
@@ -101,15 +103,32 @@ func grpcTracerProviderOpts(config *Configuration) ([]sdktrace.TracerProviderOpt
 	}, exporter
 }
 
+// fileExporter wraps a stdout exporter writing to a file so that shutting the
+// exporter down also closes the file it owns.
+type fileExporter struct {
+	sdktrace.SpanExporter
+	closer io.Closer
+}
+
+func (e *fileExporter) Shutdown(ctx context.Context) error {
+	err := e.SpanExporter.Shutdown(ctx)
+	if cerr := e.closer.Close(); cerr != nil && err == nil {
+		err = fmt.Errorf("closing trace file: %w", cerr)
+	}
+	return err
+}
+
 func fileTracerExporterOpts(config *Configuration) []sdktrace.TracerProviderOption {
 	writer, err := os.OpenFile(config.FilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		panic(err)
 	}
-	exporter, err := stdout.New(stdout.WithWriter(writer))
+	stdExporter, err := stdout.New(stdout.WithWriter(writer))
 	if err != nil {
+		_ = writer.Close()
 		panic(err)
 	}
+	exporter := &fileExporter{SpanExporter: stdExporter, closer: writer}
 	return []sdktrace.TracerProviderOption{
 		sdktrace.WithSyncer(exporter),
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
