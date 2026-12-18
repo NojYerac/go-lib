@@ -13,6 +13,10 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+const (
+	testColID = "id"
+)
+
 type testRow struct {
 	ID int `db:"id"`
 }
@@ -59,7 +63,7 @@ var _ = Describe("Database", func() {
 	Describe("Select", func() {
 		var val []testRow
 		BeforeEach(func() {
-			sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(99))
+			sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{testColID}).AddRow(99))
 			err = conn.Select(opCtx, &val, "SELECT")
 		})
 		It("should return a stub connection", func() {
@@ -71,7 +75,7 @@ var _ = Describe("Database", func() {
 	Describe("Get", func() {
 		var val testRow
 		BeforeEach(func() {
-			sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(99))
+			sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{testColID}).AddRow(99))
 			err = conn.Get(opCtx, &val, "SELECT")
 		})
 		It("should return a stub connection", func() {
@@ -98,7 +102,7 @@ var _ = Describe("Database", func() {
 			val  testRow
 		)
 		BeforeEach(func() {
-			sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(99))
+			sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{testColID}).AddRow(99))
 			rows, err = conn.Query(opCtx, "SELECT")
 			Expect(err).NotTo(HaveOccurred())
 			for rows.Next() {

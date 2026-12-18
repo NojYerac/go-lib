@@ -51,7 +51,7 @@ func NewAuditLogger(cfg *Configuration, opts ...Option) (AuditLogger, error) {
 	}
 
 	switch cfg.AuditLoggerType {
-	case "noop":
+	case noopSink:
 		return noopAuditLogger{}, nil
 	case "stdout":
 		return &stdoutAuditLogger{

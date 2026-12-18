@@ -17,6 +17,14 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+const (
+	testKey       = "key"
+	testUserID    = "u-1"
+	testBlob      = "blob"
+	testValue     = "value"
+	testUserIDKey = "user_id"
+)
+
 func timeNow() time.Time {
 	return time.Date(2026, 3, 1, 12, 0, 0, 123456789, time.UTC)
 }
@@ -49,9 +57,9 @@ var _ = Describe("NewAuditLogger", func() {
 		It("returns a no-op logger", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(logger).ToNot(BeNil())
-			err = logger.LogChange(context.Background(), actorID, "test_action", map[string]any{"key": "value"}, nil)
+			err = logger.LogChange(context.Background(), actorID, "test_action", map[string]any{testKey: testValue}, nil)
 			Expect(err).ToNot(HaveOccurred())
-			err = logger.Log(context.Background(), actorID, "test_action", map[string]any{"key": "value"})
+			err = logger.Log(context.Background(), actorID, "test_action", map[string]any{testKey: testValue})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(out.Len()).To(Equal(0))
 		})
@@ -65,7 +73,7 @@ var _ = Describe("NewAuditLogger", func() {
 		})
 
 		It("logs pretty json to configured output for stdout logger", func() {
-			err = logger.LogChange(context.Background(), actorID, "user.update", map[string]any{"user_id": "u-1"}, nil)
+			err = logger.LogChange(context.Background(), actorID, "user.update", map[string]any{testUserIDKey: testUserID}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			payload := out.String()
@@ -83,9 +91,9 @@ var _ = Describe("NewAuditLogger", func() {
 		})
 
 		It("returns validation error for invalid event", func() {
-			err = logger.Log(context.Background(), "bad-actor-id", "user.login", map[string]any{"user_id": "u-1"})
+			err = logger.Log(context.Background(), "bad-actor-id", "user.login", map[string]any{testUserIDKey: testUserID})
 			Expect(err).To(MatchError(ErrInvalidEventActorID))
-			err = logger.Log(context.Background(), actorID, "", map[string]any{"user_id": "u-1"})
+			err = logger.Log(context.Background(), actorID, "", map[string]any{testUserIDKey: testUserID})
 			Expect(err).To(MatchError(ErrInvalidEventAction))
 			err = logger.Log(context.Background(), actorID, "user.login", nil)
 			Expect(err).To(MatchError(ErrInvalidEventDetails))
@@ -96,7 +104,7 @@ var _ = Describe("NewAuditLogger", func() {
 			logger, err = NewAuditLogger(cfg, WithOutput(&out), WithTimeNow(timeNow))
 			Expect(err).NotTo(HaveOccurred())
 
-			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{"blob": "123456789012345"})
+			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{testBlob: "123456789012345"})
 			Expect(err).To(HaveOccurred())
 			Expect(errors.Is(err, ErrPayloadTooLarge)).To(BeTrue())
 		})
@@ -110,7 +118,7 @@ var _ = Describe("NewAuditLogger", func() {
 				context.Background(),
 				actorID,
 				"user.login",
-				map[string]any{"blob": "123456789012345678901234567890"},
+				map[string]any{testBlob: "123456789012345678901234567890"},
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(out.String()).To(ContainSubstring("\"action\": \"user.login\""))
@@ -145,13 +153,13 @@ var _ = Describe("NewAuditLogger", func() {
 			logger, err = NewAuditLogger(cfg, WithTimeNow(timeNow))
 			Expect(err).NotTo(HaveOccurred())
 
-			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{"user_id": "u-1"})
+			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{testUserIDKey: testUserID})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(received["actorID"]).To(Equal(actorID))
 			Expect(received["action"]).To(Equal("user.login"))
 			details, ok := received["details"].(map[string]any)
 			Expect(ok).To(BeTrue())
-			Expect(details).To(HaveKeyWithValue("user_id", "u-1"))
+			Expect(details).To(HaveKeyWithValue("user_id", testUserID))
 			Expect(received).To(HaveKey("timestamp"))
 		})
 
@@ -172,7 +180,7 @@ var _ = Describe("NewAuditLogger", func() {
 			logger, err = NewAuditLogger(cfg, WithTimeNow(timeNow))
 			Expect(err).NotTo(HaveOccurred())
 
-			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{"user_id": "u-1"})
+			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{testUserIDKey: testUserID})
 			Expect(err).To(HaveOccurred())
 		})
 
@@ -195,7 +203,7 @@ var _ = Describe("NewAuditLogger", func() {
 			logger, err = NewAuditLogger(cfg, WithHTTPClient(client), WithTimeNow(timeNow))
 			Expect(err).NotTo(HaveOccurred())
 
-			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{"user_id": "u-1"})
+			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{testUserIDKey: testUserID})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(used).To(BeTrue())
 		})
@@ -214,7 +222,7 @@ var _ = Describe("NewAuditLogger", func() {
 			logger, err = NewAuditLogger(cfg, WithHTTPClient(client), WithTimeNow(timeNow))
 			Expect(err).NotTo(HaveOccurred())
 
-			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{"blob": "123456789012345"})
+			err = logger.Log(context.Background(), actorID, "user.login", map[string]any{testBlob: "123456789012345"})
 			Expect(err).To(HaveOccurred())
 			Expect(errors.Is(err, ErrPayloadTooLarge)).To(BeTrue())
 		})

@@ -7,21 +7,27 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+const (
+	testRoleAdmin  = "admin"
+	testRoleWriter = "writer"
+	testRoleReader = "reader"
+)
+
 var _ = Describe("Evaluator", func() {
 	Describe("RequireAny", func() {
 		It("normalizes empty and duplicate roles", func() {
-			req := RequireAny("", "reader", "reader", "admin")
+			req := RequireAny("", testRoleReader, testRoleReader, testRoleAdmin)
 
-			Expect(req.AnyOf).To(Equal([]string{"reader", "admin"}))
+			Expect(req.AnyOf).To(Equal([]string{testRoleReader, testRoleAdmin}))
 			Expect(req.AllOf).To(BeNil())
 		})
 	})
 
 	Describe("RequireAll", func() {
 		It("normalizes empty and duplicate roles", func() {
-			req := RequireAll("", "reader", "reader", "admin")
+			req := RequireAll("", testRoleReader, testRoleReader, testRoleAdmin)
 
-			Expect(req.AllOf).To(Equal([]string{"reader", "admin"}))
+			Expect(req.AllOf).To(Equal([]string{testRoleReader, testRoleAdmin}))
 			Expect(req.AnyOf).To(BeNil())
 		})
 	})
@@ -32,8 +38,8 @@ var _ = Describe("Evaluator", func() {
 		})
 
 		It("returns false when any requirement exists", func() {
-			Expect(Requirement{AnyOf: []string{"reader"}}.IsEmpty()).To(BeFalse())
-			Expect(Requirement{AllOf: []string{"admin"}}.IsEmpty()).To(BeFalse())
+			Expect(Requirement{AnyOf: []string{testRoleReader}}.IsEmpty()).To(BeFalse())
+			Expect(Requirement{AllOf: []string{testRoleAdmin}}.IsEmpty()).To(BeFalse())
 		})
 	})
 
@@ -43,43 +49,43 @@ var _ = Describe("Evaluator", func() {
 		})
 
 		It("denies non-empty requirement for nil claims", func() {
-			Expect(RequireAny("reader").SatisfiedBy(nil)).To(BeFalse())
+			Expect(RequireAny(testRoleReader).SatisfiedBy(nil)).To(BeFalse())
 		})
 
 		It("requires all roles in AllOf", func() {
-			claims := &Claims{Roles: []string{"reader", "admin"}}
+			claims := &Claims{Roles: []string{testRoleReader, testRoleAdmin}}
 
-			Expect(RequireAll("reader", "admin").SatisfiedBy(claims)).To(BeTrue())
-			Expect(RequireAll("reader", "owner").SatisfiedBy(claims)).To(BeFalse())
+			Expect(RequireAll(testRoleReader, testRoleAdmin).SatisfiedBy(claims)).To(BeTrue())
+			Expect(RequireAll(testRoleReader, "owner").SatisfiedBy(claims)).To(BeFalse())
 		})
 
 		It("requires at least one role in AnyOf", func() {
-			claims := &Claims{Roles: []string{"reader", "admin"}}
+			claims := &Claims{Roles: []string{testRoleReader, testRoleAdmin}}
 
-			Expect(RequireAny("owner", "admin").SatisfiedBy(claims)).To(BeTrue())
-			Expect(RequireAny("owner", "writer").SatisfiedBy(claims)).To(BeFalse())
+			Expect(RequireAny("owner", testRoleAdmin).SatisfiedBy(claims)).To(BeTrue())
+			Expect(RequireAny("owner", testRoleWriter).SatisfiedBy(claims)).To(BeFalse())
 		})
 
 		It("supports combined AnyOf and AllOf requirements", func() {
-			claims := &Claims{Roles: []string{"reader", "admin"}}
+			claims := &Claims{Roles: []string{testRoleReader, testRoleAdmin}}
 
-			req := Requirement{AllOf: []string{"reader"}, AnyOf: []string{"writer", "admin"}}
+			req := Requirement{AllOf: []string{testRoleReader}, AnyOf: []string{testRoleWriter, testRoleAdmin}}
 			Expect(req.SatisfiedBy(claims)).To(BeTrue())
 
-			req = Requirement{AllOf: []string{"reader"}, AnyOf: []string{"writer", "owner"}}
+			req = Requirement{AllOf: []string{testRoleReader}, AnyOf: []string{testRoleWriter, "owner"}}
 			Expect(req.SatisfiedBy(claims)).To(BeFalse())
 		})
 	})
 
 	Describe("Authorize", func() {
 		It("returns nil when requirement is satisfied", func() {
-			claims := &Claims{Roles: []string{"reader"}}
-			Expect(Authorize(claims, RequireAny("reader"))).To(Succeed())
+			claims := &Claims{Roles: []string{testRoleReader}}
+			Expect(Authorize(claims, RequireAny(testRoleReader))).To(Succeed())
 		})
 
 		It("returns permission denied when requirement is not satisfied", func() {
-			claims := &Claims{Roles: []string{"reader"}}
-			Expect(Authorize(claims, RequireAll("admin"))).To(MatchError(ErrPermissionDenied))
+			claims := &Claims{Roles: []string{testRoleReader}}
+			Expect(Authorize(claims, RequireAll(testRoleAdmin))).To(MatchError(ErrPermissionDenied))
 		})
 	})
 })

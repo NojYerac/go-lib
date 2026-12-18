@@ -8,6 +8,10 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
+const (
+	noopSink = "noop"
+)
+
 type Configuration struct {
 	AuditLoggerType string `config:"audit_logger_type" validate:"required,oneof=noop stdout http"`
 	AuditLoggerURL  string `config:"audit_logger_url" validate:"required_if=AuditLoggerType http,omitempty,url"`
@@ -16,7 +20,7 @@ type Configuration struct {
 
 func NewConfiguration() *Configuration {
 	return &Configuration{
-		AuditLoggerType: "noop",
+		AuditLoggerType: noopSink,
 		MaxPayloadBytes: 4096, // 4 KB default max payload size
 	}
 }

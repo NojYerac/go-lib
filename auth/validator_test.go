@@ -11,6 +11,22 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+const (
+	testSub        = "sub"
+	testIss        = "iss"
+	testAud        = "aud"
+	testJti        = "jti"
+	testIat        = "iat"
+	testNbf        = "nbf"
+	testExp        = "exp"
+	testRoleAdmin  = "admin"
+	testRoleReader = "reader"
+	testRoleWriter = "writer"
+	testAudSvcA    = "svc-a"
+	testAudSvcB    = "svc-b"
+	testRoles      = "roles"
+)
+
 var _ = Describe("Validator", func() {
 	var (
 		now    time.Time
@@ -28,14 +44,14 @@ var _ = Describe("Validator", func() {
 
 	It("validates a signed token and maps standard claims", func() {
 		token := mustSignHMACToken(config.HMACSecret, jwt.MapClaims{
-			"sub":   "user-1",
-			"iss":   config.Issuer,
-			"aud":   []string{config.Audience},
-			"roles": []string{"reader", "admin"},
-			"jti":   "jwt-1",
-			"iat":   now.Unix(),
-			"nbf":   now.Add(-1 * time.Second).Unix(),
-			"exp":   now.Add(2 * time.Minute).Unix(),
+			testSub:   "user-1",
+			testIss:   config.Issuer,
+			testAud:   []string{config.Audience},
+			testRoles: []string{testRoleReader, testRoleAdmin},
+			testJti:   "jwt-1",
+			testIat:   now.Unix(),
+			testNbf:   now.Add(-1 * time.Second).Unix(),
+			testExp:   now.Add(2 * time.Minute).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -45,7 +61,7 @@ var _ = Describe("Validator", func() {
 		Expect(claims.Subject).To(Equal("user-1"))
 		Expect(claims.Issuer).To(Equal(config.Issuer))
 		Expect(claims.Audience).To(ContainElement(config.Audience))
-		Expect(claims.Roles).To(ContainElements("reader", "admin"))
+		Expect(claims.Roles).To(ContainElements("reader", testRoleAdmin))
 		Expect(claims.TokenID).To(Equal("jwt-1"))
 		Expect(claims.IssuedAt.Unix()).To(Equal(now.Unix()))
 		Expect(claims.ExpiresAt.Unix()).To(Equal(now.Add(2 * time.Minute).Unix()))
@@ -53,11 +69,11 @@ var _ = Describe("Validator", func() {
 
 	It("supports scalar audience and role claims", func() {
 		token := mustSignHMACToken(config.HMACSecret, jwt.MapClaims{
-			"sub":   "user-2",
-			"iss":   config.Issuer,
-			"aud":   config.Audience,
-			"roles": "writer",
-			"exp":   now.Add(time.Minute).Unix(),
+			testSub:   "user-2",
+			testIss:   config.Issuer,
+			testAud:   config.Audience,
+			testRoles: testRoleWriter,
+			testExp:   now.Add(time.Minute).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -65,7 +81,7 @@ var _ = Describe("Validator", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(claims.Audience).To(Equal([]string{config.Audience}))
-		Expect(claims.Roles).To(Equal([]string{"writer"}))
+		Expect(claims.Roles).To(Equal([]string{testRoleWriter}))
 	})
 
 	It("returns missing token when token is empty", func() {
@@ -95,9 +111,9 @@ var _ = Describe("Validator", func() {
 
 	It("returns invalid token for wrong signature", func() {
 		token := mustSignHMACToken("other-secret", jwt.MapClaims{
-			"iss": config.Issuer,
-			"aud": config.Audience,
-			"exp": now.Add(time.Minute).Unix(),
+			testIss: config.Issuer,
+			testAud: config.Audience,
+			testExp: now.Add(time.Minute).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -108,9 +124,9 @@ var _ = Describe("Validator", func() {
 
 	It("returns invalid token for wrong issuer", func() {
 		token := mustSignHMACToken(config.HMACSecret, jwt.MapClaims{
-			"iss": "other-issuer",
-			"aud": config.Audience,
-			"exp": now.Add(time.Minute).Unix(),
+			testIss: "other-issuer",
+			testAud: config.Audience,
+			testExp: now.Add(time.Minute).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -121,9 +137,9 @@ var _ = Describe("Validator", func() {
 
 	It("returns invalid token for wrong audience", func() {
 		token := mustSignHMACToken(config.HMACSecret, jwt.MapClaims{
-			"iss": config.Issuer,
-			"aud": "different-audience",
-			"exp": now.Add(time.Minute).Unix(),
+			testIss: config.Issuer,
+			testAud: "different-audience",
+			testExp: now.Add(time.Minute).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -134,9 +150,9 @@ var _ = Describe("Validator", func() {
 
 	It("returns token expired when token is outside skew window", func() {
 		token := mustSignHMACToken(config.HMACSecret, jwt.MapClaims{
-			"iss": config.Issuer,
-			"aud": config.Audience,
-			"exp": now.Add(-config.ClockSkew - time.Second).Unix(),
+			testIss: config.Issuer,
+			testAud: config.Audience,
+			testExp: now.Add(-config.ClockSkew - time.Second).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -147,10 +163,10 @@ var _ = Describe("Validator", func() {
 
 	It("accepts a token inside clock skew", func() {
 		token := mustSignHMACToken(config.HMACSecret, jwt.MapClaims{
-			"sub": "user-3",
-			"iss": config.Issuer,
-			"aud": config.Audience,
-			"exp": now.Add(-config.ClockSkew + time.Second).Unix(),
+			testSub: "user-3",
+			testIss: config.Issuer,
+			testAud: config.Audience,
+			testExp: now.Add(-config.ClockSkew + time.Second).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -162,9 +178,9 @@ var _ = Describe("Validator", func() {
 
 	It("returns invalid token for unsupported signing method", func() {
 		token := mustSignNoneToken(jwt.MapClaims{
-			"iss": config.Issuer,
-			"aud": config.Audience,
-			"exp": now.Add(time.Minute).Unix(),
+			testIss: config.Issuer,
+			testAud: config.Audience,
+			testExp: now.Add(time.Minute).Unix(),
 		})
 		validator := NewValidator(config, WithNow(func() time.Time { return now }))
 
@@ -177,27 +193,27 @@ var _ = Describe("Validator", func() {
 		WithNow(nil)(&validator{nowFn: func() time.Time { return now }})
 
 		claims := claimsFromMap(jwt.MapClaims{
-			"sub":   "user-4",
-			"iss":   "issuer-4",
-			"aud":   []any{"svc-a", "svc-b"},
-			"roles": []any{"admin", 1},
-			"jti":   "jti-4",
-			"exp":   json.Number("500"),
-			"iat":   "501",
-			"nbf":   502,
+			testSub:   "user-4",
+			testIss:   "issuer-4",
+			testAud:   []any{testAudSvcA, testAudSvcB},
+			testRoles: []any{testRoleAdmin, 1},
+			testJti:   "jti-4",
+			testExp:   json.Number("500"),
+			testIat:   "501",
+			testNbf:   502,
 		})
 		Expect(claims.Subject).To(Equal("user-4"))
-		Expect(claims.Audience).To(Equal([]string{"svc-a", "svc-b"}))
-		Expect(claims.Roles).To(Equal([]string{"admin", "1"}))
+		Expect(claims.Audience).To(Equal([]string{testAudSvcA, "svc-b"}))
+		Expect(claims.Roles).To(Equal([]string{testRoleAdmin, "1"}))
 		Expect(claims.ExpiresAt.Unix()).To(Equal(int64(500)))
 
 		n, ok := numericClaimToUnix(struct{}{})
 		Expect(ok).To(BeFalse())
 		Expect(n).To(BeZero())
 
-		Expect(claimTime(jwt.MapClaims{"exp": struct{}{}}, "exp").IsZero()).To(BeTrue())
-		Expect(claimStringSlice(jwt.MapClaims{"roles": ""}, "roles")).To(BeNil())
-		Expect(claimStringSlice(jwt.MapClaims{"roles": 1}, "roles")).To(BeNil())
+		Expect(claimTime(jwt.MapClaims{testExp: struct{}{}}, testExp).IsZero()).To(BeTrue())
+		Expect(claimStringSlice(jwt.MapClaims{testRoles: ""}, testRoles)).To(BeNil())
+		Expect(claimStringSlice(jwt.MapClaims{testRoles: 1}, testRoles)).To(BeNil())
 
 		Expect(mapJWTError(nil)).To(Succeed())
 		Expect(mapJWTError(jwt.ErrTokenExpired)).To(MatchError(ErrTokenExpired))

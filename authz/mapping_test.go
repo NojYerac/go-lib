@@ -10,16 +10,16 @@ var _ = Describe("PolicyMap", func() {
 	Describe("Set and Requirement", func() {
 		It("stores and resolves requirements by normalized operation key", func() {
 			policies := NewPolicyMap()
-			policies.Set("  GET /v1/flags  ", RequireAny("reader"))
+			policies.Set("  GET /v1/flags  ", RequireAny(testRoleReader))
 
 			req, ok := policies.Requirement("GET /v1/flags")
 			Expect(ok).To(BeTrue())
-			Expect(req.AnyOf).To(Equal([]string{"reader"}))
+			Expect(req.AnyOf).To(Equal([]string{testRoleReader}))
 		})
 
 		It("ignores empty operation keys", func() {
 			policies := NewPolicyMap()
-			policies.Set(" ", RequireAny("reader"))
+			policies.Set(" ", RequireAny(testRoleReader))
 
 			_, ok := policies.Requirement(" ")
 			Expect(ok).To(BeFalse())
@@ -28,42 +28,42 @@ var _ = Describe("PolicyMap", func() {
 		It("returns false when map is nil", func() {
 			var policies PolicyMap
 
-			policies.Set("GET /v1/flags", RequireAny("reader"))
+			policies.Set("GET /v1/flags", RequireAny(testRoleReader))
 			_, ok := policies.Requirement("GET /v1/flags")
 			Expect(ok).To(BeFalse())
 		})
 
 		It("matches policies with brace-style path params", func() {
 			policies := NewPolicyMap()
-			policies.Set(HTTPOperation("GET", "/v1/flags/{id}"), RequireAny("reader"))
+			policies.Set(HTTPOperation("GET", "/v1/flags/{id}"), RequireAny(testRoleReader))
 
 			req, ok := policies.Requirement(HTTPOperation("GET", "/v1/flags/123"))
 			Expect(ok).To(BeTrue())
-			Expect(req.AnyOf).To(Equal([]string{"reader"}))
+			Expect(req.AnyOf).To(Equal([]string{testRoleReader}))
 		})
 
 		It("matches policies with colon-style path params", func() {
 			policies := NewPolicyMap()
-			policies.Set(HTTPOperation("GET", "/v1/flags/:id"), RequireAny("reader"))
+			policies.Set(HTTPOperation("GET", "/v1/flags/:id"), RequireAny(testRoleReader))
 
 			req, ok := policies.Requirement(HTTPOperation("GET", "/v1/flags/abc"))
 			Expect(ok).To(BeTrue())
-			Expect(req.AnyOf).To(Equal([]string{"reader"}))
+			Expect(req.AnyOf).To(Equal([]string{testRoleReader}))
 		})
 
 		It("prefers exact path match over param match", func() {
 			policies := NewPolicyMap()
-			policies.Set(HTTPOperation("GET", "/v1/flags/{id}"), RequireAny("reader"))
-			policies.Set(HTTPOperation("GET", "/v1/flags/me"), RequireAny("admin"))
+			policies.Set(HTTPOperation("GET", "/v1/flags/{id}"), RequireAny(testRoleReader))
+			policies.Set(HTTPOperation("GET", "/v1/flags/me"), RequireAny(testRoleAdmin))
 
 			req, ok := policies.Requirement(HTTPOperation("GET", "/v1/flags/me"))
 			Expect(ok).To(BeTrue())
-			Expect(req.AnyOf).To(Equal([]string{"admin"}))
+			Expect(req.AnyOf).To(Equal([]string{testRoleAdmin}))
 		})
 
 		It("does not match paths with different segment counts", func() {
 			policies := NewPolicyMap()
-			policies.Set(HTTPOperation("GET", "/v1/flags/{id}"), RequireAny("reader"))
+			policies.Set(HTTPOperation("GET", "/v1/flags/{id}"), RequireAny(testRoleReader))
 
 			_, ok := policies.Requirement(HTTPOperation("GET", "/v1/flags/123/meta"))
 			Expect(ok).To(BeFalse())

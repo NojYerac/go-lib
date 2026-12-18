@@ -21,6 +21,10 @@ import (
 )
 
 const (
+	testEchoMessage = "echo"
+)
+
+const (
 	triggerPanic = "panic"
 	rpcErrorText = "rpc error: code = Internal desc = mock error"
 	bufSz        = 1024 * 1024
@@ -89,7 +93,7 @@ var _ = Describe("grpc", func() {
 		var err error
 		BeforeEach(func() {
 			req = &pb.EchoRequest{
-				Message: "echo",
+				Message: testEchoMessage,
 			}
 		})
 		JustBeforeEach(func() {
@@ -103,7 +107,7 @@ var _ = Describe("grpc", func() {
 			Expect(bidiClient.Send(req)).To(Succeed())
 			res, err = bidiClient.Recv()
 			Expect(err).NotTo(HaveOccurred())
-			Expect(res.GetMessage()).To(Equal("echo"))
+			Expect(res.GetMessage()).To(Equal(testEchoMessage))
 			Eventually(b.String).Should(And(
 				// MatchRegexp("request_id=grpc-[\\w-]+"),
 				ContainSubstring("got streaming echo message: echo"),
@@ -117,7 +121,7 @@ var _ = Describe("grpc", func() {
 				Expect(bidiClient.Send(req)).To(Succeed())
 				res, err = bidiClient.Recv()
 				Expect(err).NotTo(HaveOccurred())
-				Expect(res.GetMessage()).To(Equal("echo"))
+				Expect(res.GetMessage()).To(Equal(testEchoMessage))
 				Eventually(b.String).Should(And(
 					// ContainSubstring("request_id=mock-requestid"),
 					ContainSubstring("got streaming echo message: echo"),
@@ -141,7 +145,7 @@ var _ = Describe("grpc", func() {
 		BeforeEach(func() {
 			ctx = context.Background()
 			req = &pb.EchoRequest{
-				Message: "echo",
+				Message: testEchoMessage,
 			}
 		})
 		JustBeforeEach(func() {
@@ -149,7 +153,7 @@ var _ = Describe("grpc", func() {
 		})
 		It("generates a request id", func() {
 			Expect(err).NotTo(HaveOccurred())
-			Expect(res.GetMessage()).To(Equal("echo"))
+			Expect(res.GetMessage()).To(Equal(testEchoMessage))
 			Eventually(b.String).Should(And(
 				// MatchRegexp("request_id=grpc-[\\w-]+"),
 				ContainSubstring("got unary echo message: echo"),
