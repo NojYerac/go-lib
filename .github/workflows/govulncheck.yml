@@ -1,0 +1,36 @@
+name: govulncheck
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+  schedule:
+    # Mondays 06:17 UTC (off-peak)
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+
+      # govulncheck pinned to v1.11.0 (latest stable at authoring time, 2026-12-18).
+      # Bump with the weekly dependency batch. Exits non-zero only on reachable vulnerabilities.
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
