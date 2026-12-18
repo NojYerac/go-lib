@@ -44,6 +44,7 @@ var _ = Describe("NewAuditLogger", func() {
 	})
 	Describe("Noop Logger", func() {
 		BeforeEach(func() {
+			out.Reset()
 			cfg = NewConfiguration()
 		})
 		It("returns a no-op logger", func() {
