@@ -50,6 +50,8 @@ const (
 	otlpHTTP    = "otlp_http"
 	otlpGRPC    = "otlp_grpc"
 	testHeaders = "authorization=Bearer abc, x-tenant=acme"
+	// unreachableEndpoint is a port nothing listens on; no span is sent to it.
+	unreachableEndpoint = "127.0.0.1:1"
 )
 
 var _ = Describe("OTLP export options", func() {
@@ -159,9 +161,9 @@ var _ = Describe("OTLP export options", func() {
 			server.Stop()
 		})
 
-		// export starts a provider for cfg, sends one span, and flushes it. The
-		// batch span processor is owned by the provider, so the provider is shut
-		// down first; the starter (the exporter) is shut down afterwards.
+		// export starts a provider for cfg, sends one span, and shuts down with the
+		// starter only. The starter owns the provider, so Shutdown flushes the batch
+		// span processor before stopping the exporter.
 		export := func(cfg *tracing.Configuration, flushTimeout time.Duration) error {
 			tp, starter := tracing.NewTracerProvider(cfg)
 			Expect(starter.Start(ctx)).To(Succeed())
@@ -169,11 +171,6 @@ var _ = Describe("OTLP export options", func() {
 			span.End()
 			shutdownCtx, cancel := context.WithTimeout(ctx, flushTimeout)
 			defer cancel()
-			if p, ok := tp.(interface {
-				Shutdown(context.Context) error
-			}); ok {
-				_ = p.Shutdown(shutdownCtx)
-			}
 			return starter.Shutdown(shutdownCtx)
 		}
 
@@ -207,7 +204,7 @@ var _ = Describe("OTLP export options", func() {
 	DescribeTable("rejects malformed headers without panicking",
 		func(exporterType, headers string) {
 			cfg := &tracing.Configuration{
-				ExporterType: exporterType, OtlpEndpoint: "127.0.0.1:1", SampleRatio: 1, OtlpHeaders: headers,
+				ExporterType: exporterType, OtlpEndpoint: unreachableEndpoint, SampleRatio: 1, OtlpHeaders: headers,
 			}
 			Expect(func() {
 				tp, starter := tracing.NewTracerProvider(cfg)
@@ -223,4 +220,15 @@ var _ = Describe("OTLP export options", func() {
 		Entry("otlp_grpc with empty key", otlpGRPC, "=v"),
 		Entry("otlp_grpc with empty value", otlpGRPC, "k="),
 	)
+
+	It("returns nil when Shutdown is called again on an OTLP starter", func() {
+		for _, exporterType := range []string{otlpHTTP, otlpGRPC} {
+			_, starter := tracing.NewTracerProvider(&tracing.Configuration{
+				ExporterType: exporterType, OtlpEndpoint: unreachableEndpoint, SampleRatio: 1,
+			})
+			Expect(starter.Start(ctx)).To(Succeed())
+			Expect(starter.Shutdown(ctx)).To(Succeed())
+			Expect(starter.Shutdown(ctx)).To(Succeed())
+		}
+	})
 })

@@ -62,6 +62,19 @@ than exporting unauthenticated spans or panicking.
 Headers are sent in cleartext unless `insecure` is `false`. Set both when a
 collector requires authentication over the network.
 
+## Starter lifecycle
+
+For the `otlp_http` and `otlp_grpc` exporters, the returned `Starter` owns the
+whole provider. `Start` starts the exporter. `Shutdown` shuts down the
+TracerProvider, which flushes buffered spans and then shuts down the exporter.
+A single `Shutdown(ctx)` call is enough; there is no need to shut the provider
+down separately. `Shutdown` is bounded by `ctx` and returns the context error if
+the context expires first. Calling it again after it returns is safe and returns
+nil.
+
+The `stdout`, `file` and `noop` exporters have no batch processor to flush
+through the Starter; their `Start` and `Shutdown` behaviour is unchanged.
+
 ## API
 
 - `NewTracerProvider(config) (trace.TracerProvider, Starter)`

@@ -35,6 +35,30 @@ func (*noopStarter) Shutdown(_ context.Context) error {
 	return nil
 }
 
+// exporterStarter is an unstarted OTLP span exporter. It is both the span
+// exporter handed to the SDK and the lifecycle hook that starts it.
+type exporterStarter interface {
+	sdktrace.SpanExporter
+	Start(context.Context) error
+}
+
+// providerStarter is the Starter returned for OTLP exporters. Start starts the
+// exporter. Shutdown shuts down the TracerProvider, which flushes the span
+// processor and then shuts down the exporter, so a single Shutdown call is
+// enough to deliver buffered spans. It is bounded by the context.
+type providerStarter struct {
+	tp       *sdktrace.TracerProvider
+	exporter exporterStarter
+}
+
+func (s *providerStarter) Start(ctx context.Context) error {
+	return s.exporter.Start(ctx)
+}
+
+func (s *providerStarter) Shutdown(ctx context.Context) error {
+	return s.tp.Shutdown(ctx)
+}
+
 type Configuration struct {
 	ExporterType string  `config:"exporter_type" validate:"oneof=stdout file otlp_http otlp_grpc noop"`
 	FilePath     string  `config:"file_path" validate:"required_if=ExporterType file"`
@@ -66,6 +90,7 @@ func (c *Configuration) insecure() bool {
 func NewTracerProvider(config *Configuration) (trace.TracerProvider, Starter) {
 	var opts []sdktrace.TracerProviderOption
 	var starter Starter = &noopStarter{}
+	var exporter exporterStarter
 	switch config.ExporterType {
 	case "stdout":
 		opts = stdOutTracerProviderOpts()
@@ -76,17 +101,20 @@ func NewTracerProvider(config *Configuration) (trace.TracerProvider, Starter) {
 		if err != nil {
 			return noop.NewTracerProvider(), starter
 		}
-		opts, starter = httpTracerProviderOpts(config, headers)
+		opts, exporter = httpTracerProviderOpts(config, headers)
 	case "otlp_grpc":
 		headers, err := parseHeaders(config.OtlpHeaders)
 		if err != nil {
 			return noop.NewTracerProvider(), starter
 		}
-		opts, starter = grpcTracerProviderOpts(config, headers)
+		opts, exporter = grpcTracerProviderOpts(config, headers)
 	default:
 		return noop.NewTracerProvider(), starter
 	}
 	tp := sdktrace.NewTracerProvider(opts...)
+	if exporter != nil {
+		starter = &providerStarter{tp: tp, exporter: exporter}
+	}
 	return tp, starter
 }
 
@@ -136,7 +164,7 @@ func stdOutTracerProviderOpts() []sdktrace.TracerProviderOption {
 
 func httpTracerProviderOpts(
 	config *Configuration, headers map[string]string,
-) ([]sdktrace.TracerProviderOption, Starter) {
+) ([]sdktrace.TracerProviderOption, exporterStarter) {
 	opts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(config.OtlpEndpoint),
 		otlptracehttp.WithHeaders(headers),
@@ -155,7 +183,7 @@ func httpTracerProviderOpts(
 
 func grpcTracerProviderOpts(
 	config *Configuration, headers map[string]string,
-) ([]sdktrace.TracerProviderOption, Starter) {
+) ([]sdktrace.TracerProviderOption, exporterStarter) {
 	opts := []otlptracegrpc.Option{
 		otlptracegrpc.WithEndpoint(config.OtlpEndpoint),
 		otlptracegrpc.WithHeaders(headers),
