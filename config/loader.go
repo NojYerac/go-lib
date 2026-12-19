@@ -19,6 +19,12 @@ type Loader interface {
 	InitAndValidate() error
 }
 
+// NewConfigLoader returns a Loader that binds configuration from environment
+// variables prefixed with prefix, from flags, and from files in ./config.
+//
+// Panics: NewConfigLoader panics if the built-in configuration cannot be
+// registered. This is intentional: a service that cannot configure itself stops
+// at startup rather than running with partial configuration.
 func NewConfigLoader(prefix string, opts ...Option) Loader {
 	cl := &configLoader{
 		v:      viper.New(),
