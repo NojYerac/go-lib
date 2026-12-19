@@ -126,13 +126,20 @@ counter.Inc()
 ```go
 import "github.com/nojyerac/go-lib/tracing"
 
-cfg := &tracing.Configuration{
-  ExporterType: "otlp",
-  OtlpEndpoint: "localhost:4317",
+// Inside a function that returns error, with ctx in scope.
+tp, starter := tracing.NewTracerProvider(&tracing.Configuration{
+  ExporterType: "otlp_http",
+  OtlpEndpoint: "localhost:4318",
+  SampleRatio:  1,
+})
+if err := starter.Start(ctx); err != nil {
+  return err
 }
-provider := tracing.NewTracerProvider(cfg)
-tracing.SetGlobal(provider)
+defer starter.Shutdown(ctx)
+tracing.SetGlobal(tp)
 ```
+
+OTLP export is cleartext by default. See the [tracing README](./tracing/README.md) for `insecure` (TLS) and `otlp_headers` (authentication headers).
 
 ### HTTP Transport
 
