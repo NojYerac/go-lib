@@ -75,10 +75,9 @@ Callers that relied on a startup panic for this case must check the `Start` erro
 
 ## Starter lifecycle
 
-`Start(ctx)` blocks until `ctx` is done, the same as `transport.Server.Start`
-and `health.Checker.Start`. Run it in a goroutine and cancel its context to stop
-it. On cancel, `Start` returns `ctx.Err()` (`context.Canceled`), or the flush or
-close error if that fails first:
+`Start(ctx)` blocks until `ctx` is done. Run it in a goroutine and cancel its
+context to stop it. On cancel, `Start` returns `ctx.Err()` (`context.Canceled`),
+as `health.Checker.Start` does, or the flush or close error if that fails first:
 
 - `otlp_http` and `otlp_grpc`: `Start` starts the exporter, then blocks. If the
   exporter cannot start, `Start` returns that error at once. On cancel it flushes
@@ -99,7 +98,9 @@ Starter. `Start` may be called at most once; a second call returns an error
 without starting anything again, for every starter type.
 
 Spans that end before `Start` has started the `otlp_http`, `otlp_grpc` or `file`
-exporter are dropped with an error, not exported.
+exporter are dropped with an error, not exported. The OTLP exporters are not safe
+to use before `Start` (an unstarted exporter races with `Start` on its client),
+so the starter gates them until `Start` has started the exporter.
 
 ## Example
 
