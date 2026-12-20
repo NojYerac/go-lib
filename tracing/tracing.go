@@ -75,22 +75,30 @@ type startableExporter interface {
 var errExporterNotStarted = errors.New("trace exporter not started: span dropped before Start")
 
 // gatedExporter exports spans only after its Start has succeeded. A span can
-// end before the goroutine running Start has started the exporter; exporting
-// then would race with the exporter's setup, so such spans are dropped with an
-// error instead. The started flag is set after Start returns, so a reader that
-// sees it also sees the exporter's setup.
+// end before the goroutine running Start has built and started the OTLP
+// exporter; exporting then would race with that setup, so such spans are
+// dropped with an error instead. Start builds the exporter itself and stores it
+// before it sets the started flag. ExportSpans and Shutdown read the exporter
+// only after they see the flag, so they never observe a partly built exporter.
 type gatedExporter struct {
-	inner   otlpExporter
-	started atomic.Bool
+	newInner func() otlpExporter
+	inner    otlpExporter
+	started  atomic.Bool
 }
 
-// Start starts the wrapped OTLP exporter. It does not wait for ctx: the OTLP
-// exporter has no blocking lifecycle of its own, and the providerStarter does
-// the waiting.
+func newGatedExporter(newInner func() otlpExporter) *gatedExporter {
+	return &gatedExporter{newInner: newInner}
+}
+
+// Start builds and starts the wrapped OTLP exporter. It does not wait for ctx:
+// the OTLP exporter has no blocking lifecycle of its own, and the
+// providerStarter does the waiting.
 func (g *gatedExporter) Start(ctx context.Context) error {
-	if err := g.inner.Start(ctx); err != nil {
+	inner := g.newInner()
+	if err := inner.Start(ctx); err != nil {
 		return err
 	}
+	g.inner = inner
 	g.started.Store(true)
 	return nil
 }
@@ -102,7 +110,12 @@ func (g *gatedExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOn
 	return g.inner.ExportSpans(ctx, spans)
 }
 
+// Shutdown shuts the OTLP exporter down. It does nothing if Start never
+// succeeded, so there is no exporter to shut down.
 func (g *gatedExporter) Shutdown(ctx context.Context) error {
+	if !g.started.Load() {
+		return nil
+	}
 	return g.inner.Shutdown(ctx)
 }
 
@@ -335,13 +348,8 @@ func httpTracerProviderOpts(
 	if config.insecure() {
 		opts = append(opts, otlptracehttp.WithInsecure())
 	}
-	exporter := &gatedExporter{inner: otlptracehttp.NewUnstarted(opts...)}
-	return []sdktrace.TracerProviderOption{
-		sdktrace.WithSampler(sdktrace.ParentBased(
-			sdktrace.TraceIDRatioBased(config.SampleRatio),
-		)),
-		sdktrace.WithSyncer(exporter),
-	}, exporter
+	exporter := newGatedExporter(func() otlpExporter { return otlptracehttp.NewUnstarted(opts...) })
+	return append(otlpSamplerOpts(config), sdktrace.WithSyncer(exporter)), exporter
 }
 
 func grpcTracerProviderOpts(
@@ -354,13 +362,17 @@ func grpcTracerProviderOpts(
 	if config.insecure() {
 		opts = append(opts, otlptracegrpc.WithInsecure())
 	}
-	exporter := &gatedExporter{inner: otlptracegrpc.NewUnstarted(opts...)}
+	exporter := newGatedExporter(func() otlpExporter { return otlptracegrpc.NewUnstarted(opts...) })
+	return append(otlpSamplerOpts(config), sdktrace.WithBatcher(exporter)), exporter
+}
+
+// otlpSamplerOpts returns the parent-based sampler shared by the OTLP exporters.
+func otlpSamplerOpts(config *Configuration) []sdktrace.TracerProviderOption {
 	return []sdktrace.TracerProviderOption{
 		sdktrace.WithSampler(sdktrace.ParentBased(
 			sdktrace.TraceIDRatioBased(config.SampleRatio),
 		)),
-		sdktrace.WithBatcher(exporter),
-	}, exporter
+	}
 }
 
 // fileTracerProviderOpts returns the provider options for the trace file. The

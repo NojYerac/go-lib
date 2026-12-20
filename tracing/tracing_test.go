@@ -158,6 +158,39 @@ var _ = Describe("Starter", func() {
 				ContainSubstring("span1"),
 			))
 		})
+		It("does not race exporter setup when spans end before Start", func() {
+			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_http", httpEndpoint))
+			// A second goroutine ends spans while Start builds and starts the
+			// exporter. Under -race, an unsynchronized read of the exporter during
+			// that setup fails this spec.
+			stop := make(chan struct{})
+			ended := make(chan struct{})
+			go func() {
+				defer GinkgoRecover()
+				defer close(ended)
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					_, span := tp.Tracer("tracing-test").Start(context.Background(), "early")
+					span.End()
+					// Pacing only, not synchronization: keeps the dropped-span log quiet.
+					time.Sleep(100 * time.Microsecond)
+				}
+			}()
+			errCh, cancel := runStarter(starter)
+			Eventually(func() string {
+				_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
+				span.End()
+				return httpBuff.String()
+			}, 10*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
+			close(stop)
+			<-ended
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
+		})
 	})
 
 	Describe("otlp_grpc", func() {
