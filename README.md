@@ -126,13 +126,31 @@ counter.Inc()
 ```go
 import "github.com/nojyerac/go-lib/tracing"
 
-cfg := &tracing.Configuration{
-  ExporterType: "otlp",
-  OtlpEndpoint: "localhost:4317",
-}
-provider := tracing.NewTracerProvider(cfg)
-tracing.SetGlobal(provider)
+tp, starter := tracing.NewTracerProvider(&tracing.Configuration{
+  ExporterType: "otlp_http",
+  OtlpEndpoint: "localhost:4318",
+  SampleRatio:  1,
+})
+tracing.SetGlobal(tp)
+
+// Start blocks until ctx is canceled. Canceling ctx flushes buffered spans.
+ctx, stop := context.WithCancel(context.Background())
+done := make(chan struct{})
+go func() {
+  defer close(done)
+  if err := starter.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+    log.Printf("tracing: %v", err)
+  }
+}()
+
+// ... run the service ...
+
+stop()
+<-done // wait for the flush to finish
 ```
+
+OTLP export is cleartext by default. To use TLS or send auth headers, see
+[tracing/README.md](./tracing/README.md) for `insecure` and `otlp_headers`.
 
 ### HTTP Transport
 
