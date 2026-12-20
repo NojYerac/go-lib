@@ -52,13 +52,30 @@ const (
 	testHeaders = "authorization=Bearer abc, x-tenant=acme"
 )
 
+// exportOnce starts the provider for cfg, ends one span, then cancels Start and
+// waits for it to return. It returns Start's result. The provider is shut down
+// by Start itself; the helper does no shutdown of its own.
+func exportOnce(cfg *tracing.Configuration) error {
+	tp, starter := tracing.NewTracerProvider(cfg)
+	errCh, cancel := runStarter(starter)
+	defer cancel()
+	// Give Start a moment to start the exporter before spans are produced.
+	time.Sleep(100 * time.Millisecond)
+	_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
+	// The HTTP exporter is a synchronous syncer and may block on retries against
+	// a failing endpoint, so End runs in the background.
+	go span.End()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-errCh:
+		return err
+	case <-time.After(10 * time.Second):
+		return context.DeadlineExceeded
+	}
+}
+
 var _ = Describe("OTLP export options", func() {
-	var ctx context.Context
-
-	BeforeEach(func() {
-		ctx = context.Background()
-	})
-
 	Describe(otlpHTTP, func() {
 		var (
 			buff     *syncBuffer
@@ -67,16 +84,7 @@ var _ = Describe("OTLP export options", func() {
 		)
 		BeforeEach(func() {
 			buff = &syncBuffer{}
-			listener, err := net.Listen("tcp4", "127.0.0.1:0")
-			Expect(err).NotTo(HaveOccurred())
-			endpoint = listener.Addr().String()
-			srv = mockOtlpSrv(buff)
-			go func() {
-				defer GinkgoRecover()
-				if err := srv.Serve(listener); err != nil {
-					Expect(err).To(MatchError(http.ErrServerClosed))
-				}
-			}()
+			srv, endpoint = startHTTPCollector(buff)
 		})
 		AfterEach(func() {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -84,52 +92,35 @@ var _ = Describe("OTLP export options", func() {
 			Expect(srv.Shutdown(shutdownCtx)).To(Succeed())
 		})
 
-		// export starts a provider for cfg, sends one span, and returns the starter.
-		export := func(cfg *tracing.Configuration) tracing.Starter {
-			tp, starter := tracing.NewTracerProvider(cfg)
-			Expect(starter.Start(ctx)).To(Succeed())
-			// Span.End blocks on the synchronous HTTP exporter while it retries a failed
-			// export, so it runs in the background and callers observe the result on the mock server.
-			go func() {
-				defer GinkgoRecover()
-				_, span := tp.Tracer("tracing-test").Start(ctx, "span1")
-				span.End()
-			}()
-			return starter
-		}
-
 		It("exports in cleartext when insecure is unset", func() {
-			export(&tracing.Configuration{
+			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1,
-			})
+			})).To(Succeed())
 			Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
 		})
 
 		It("exports in cleartext when insecure is true", func() {
 			insecure := true
-			export(&tracing.Configuration{
+			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1, Insecure: &insecure,
-			})
+			})).To(Succeed())
 			Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
 		})
 
 		It("does not export in cleartext when insecure is false", func() {
 			insecure := false
-			starter := export(&tracing.Configuration{
+			_ = exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1, Insecure: &insecure,
 			})
 			// The plaintext mock server cannot complete a TLS handshake, so no span arrives.
 			Consistently(buff.String, 2*time.Second, 100*time.Millisecond).ShouldNot(ContainSubstring("span1"))
-			shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
-			defer cancel()
-			_ = starter.Shutdown(shutdownCtx)
 		})
 
 		It("sends configured headers", func() {
-			export(&tracing.Configuration{
+			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1,
 				OtlpHeaders: testHeaders,
-			})
+			})).To(Succeed())
 			Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(And(
 				ContainSubstring("Authorization:[Bearer abc]"),
 				ContainSubstring("X-Tenant:[acme]"),
@@ -159,45 +150,27 @@ var _ = Describe("OTLP export options", func() {
 			server.Stop()
 		})
 
-		// export starts a provider for cfg, sends one span, and flushes it. The
-		// batch span processor is owned by the provider, so the provider is shut
-		// down first; the starter (the exporter) is shut down afterwards.
-		export := func(cfg *tracing.Configuration, flushTimeout time.Duration) error {
-			tp, starter := tracing.NewTracerProvider(cfg)
-			Expect(starter.Start(ctx)).To(Succeed())
-			_, span := tp.Tracer("tracing-test").Start(ctx, "span1")
-			span.End()
-			shutdownCtx, cancel := context.WithTimeout(ctx, flushTimeout)
-			defer cancel()
-			if p, ok := tp.(interface {
-				Shutdown(context.Context) error
-			}); ok {
-				_ = p.Shutdown(shutdownCtx)
-			}
-			return starter.Shutdown(shutdownCtx)
-		}
-
 		It("exports in cleartext when insecure is unset", func() {
-			Expect(export(&tracing.Configuration{
+			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpGRPC, OtlpEndpoint: endpoint, SampleRatio: 1,
-			}, 10*time.Second)).To(Succeed())
+			})).To(Succeed())
 			Eventually(collector.count, 5*time.Second).Should(BeNumerically(">", 0))
 		})
 
 		It("does not export in cleartext when insecure is false", func() {
 			insecure := false
-			_ = export(&tracing.Configuration{
+			_ = exportOnce(&tracing.Configuration{
 				ExporterType: otlpGRPC, OtlpEndpoint: endpoint, SampleRatio: 1, Insecure: &insecure,
-			}, 2*time.Second)
+			})
 			// The plaintext collector cannot complete a TLS handshake, so nothing is received.
 			Consistently(collector.count, 500*time.Millisecond).Should(BeZero())
 		})
 
 		It("sends configured headers", func() {
-			Expect(export(&tracing.Configuration{
+			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpGRPC, OtlpEndpoint: endpoint, SampleRatio: 1,
 				OtlpHeaders: testHeaders,
-			}, 10*time.Second)).To(Succeed())
+			})).To(Succeed())
 			Eventually(func() []string { return collector.header("x-tenant") }, 5*time.Second).
 				Should(ConsistOf("acme"))
 			Expect(collector.header("authorization")).To(ConsistOf("Bearer abc"))
@@ -212,8 +185,10 @@ var _ = Describe("OTLP export options", func() {
 			Expect(func() {
 				tp, starter := tracing.NewTracerProvider(cfg)
 				Expect(tp).NotTo(BeNil())
-				Expect(starter.Start(ctx)).To(Succeed())
-				Expect(starter.Shutdown(ctx)).To(Succeed())
+				errCh, cancel := runStarter(starter)
+				defer cancel()
+				cancel()
+				Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
 			}).NotTo(Panic())
 		},
 		Entry("otlp_http without value", otlpHTTP, "novalue"),

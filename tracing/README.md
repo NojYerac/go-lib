@@ -71,6 +71,28 @@ collector requires authentication over the network.
 `NewTracerProvider` panics if the `stdout` or `file` exporter cannot be created
 (for example when `FilePath` cannot be opened). This is intentional.
 
+## Starter lifecycle
+
+`Start(ctx)` blocks until `ctx` is done, the same as `transport.Server.Start`,
+`health.Checker.Start` and `db.Open`. Run it in a goroutine and cancel its context
+to stop it:
+
+- `otlp_http` and `otlp_grpc`: `Start` starts the exporter (returning the start
+  error at once if that fails), then blocks. On cancel it flushes the provider
+  and shuts it down, bounded by a 5 second flush timeout. It returns the flush
+  error if the flush fails or times out.
+- `stdout` and `file`: `Start` waits for cancel, then flushes and shuts down the
+  provider on the same 5 second bound, and returns the flush error. The file
+  exporter's trace file is closed at that point.
+- `noop`: `Start` only waits for cancel and returns nil.
+
+There is no `Shutdown`. Cancelling the context is the only way to stop a
+Starter. `Start` may be called at most once; a second call returns an error
+without starting anything again.
+
+Spans that end before `Start` has started the OTLP exporter are dropped with an
+error, not exported.
+
 ## Example
 
 ```go
@@ -79,10 +101,11 @@ tp, starter := tracing.NewTracerProvider(&tracing.Configuration{
     OtlpEndpoint: "localhost:4318",
     SampleRatio:  0.25,
 })
-if err := starter.Start(ctx); err != nil {
-    return err
-}
-defer starter.Shutdown(ctx)
+go func() {
+    if err := starter.Start(ctx); err != nil {
+        log.Error(err)
+    }
+}()
 tracing.SetGlobal(tp)
 
 tracer := tracing.TracerForPackage()

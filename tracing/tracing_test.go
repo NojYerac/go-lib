@@ -13,76 +13,160 @@ import (
 	"github.com/nojyerac/go-lib/tracing"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
 )
 
-var _ = Describe("", func() {
-	It("", func() {
-		Expect(true).To(BeTrue())
+// exporterFile is the file exporter type name.
+const exporterFile = "file"
+
+// runStarter calls Start in a goroutine. The channel receives Start's result;
+// calling cancel stops Start and lets it return.
+func runStarter(starter tracing.Starter) (<-chan error, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- starter.Start(ctx) }()
+	return errCh, cancel
+}
+
+var _ = Describe("Starter", func() {
+	var (
+		httpBuff     *syncBuffer
+		httpSrv      *http.Server
+		httpEndpoint string
+		collector    *traceCollector
+		grpcSrv      *grpc.Server
+		grpcEndpoint string
+	)
+	BeforeEach(func() {
+		httpBuff = &syncBuffer{}
+		httpSrv, httpEndpoint = startHTTPCollector(httpBuff)
+		collector = &traceCollector{}
+		grpcSrv, grpcEndpoint = startGRPCCollector(collector)
 	})
-	Describe("otlp", func() {
-		var (
-			srv          *http.Server
-			buff         *syncBuffer
-			listener     net.Listener
-			otlpEndpoint string
-		)
-		BeforeEach(func() {
-			buff = &syncBuffer{}
-			var err error
-			listener, err = net.Listen("tcp4", "127.0.0.1:0")
+	AfterEach(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		Expect(httpSrv.Shutdown(ctx)).To(Succeed())
+		grpcSrv.Stop()
+	})
+
+	otlpConfig := func(exporterType, endpoint string) *tracing.Configuration {
+		return &tracing.Configuration{
+			ExporterType: exporterType,
+			OtlpEndpoint: endpoint,
+			SampleRatio:  1,
+		}
+	}
+
+	DescribeTable("Start blocks until the context is canceled",
+		func(build func() *tracing.Configuration) {
+			_, starter := tracing.NewTracerProvider(build())
+			errCh, cancel := runStarter(starter)
+			Consistently(errCh, 200*time.Millisecond).ShouldNot(Receive())
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+		},
+		Entry("noop", func() *tracing.Configuration {
+			return &tracing.Configuration{ExporterType: "noop"}
+		}),
+		Entry("stdout", func() *tracing.Configuration {
+			return &tracing.Configuration{ExporterType: "stdout", SampleRatio: 1}
+		}),
+		Entry("file", func() *tracing.Configuration {
+			return &tracing.Configuration{
+				ExporterType: exporterFile,
+				FilePath:     GinkgoT().TempDir() + "/trace.json",
+				SampleRatio:  1,
+			}
+		}),
+		Entry("otlp_http", func() *tracing.Configuration {
+			return otlpConfig("otlp_http", httpEndpoint)
+		}),
+		Entry("otlp_grpc", func() *tracing.Configuration {
+			return otlpConfig("otlp_grpc", grpcEndpoint)
+		}),
+	)
+
+	Describe("otlp_http", func() {
+		// The HTTP exporter is a synchronous syncer, so spans reach the collector
+		// on End. This spec is a regression guard: it passes on main too, and does
+		// not prove the new lifecycle.
+		It("reports spans without an explicit Shutdown", func() {
+			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_http", httpEndpoint))
+			errCh, cancel := runStarter(starter)
+			time.Sleep(100 * time.Millisecond) // spans ended before Start are dropped
+			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
+			span.End()
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+			Expect(httpBuff.String()).To(And(
+				ContainSubstring("User-Agent:[OTel OTLP Exporter"),
+				ContainSubstring("Content-Type:[application/x-protobuf]"),
+				ContainSubstring("unknown_service:tracing.test"),
+				ContainSubstring("span1"),
+			))
+		})
+	})
+
+	Describe("otlp_grpc", func() {
+		It("reports spans without an explicit Shutdown", func() {
+			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", grpcEndpoint))
+			errCh, cancel := runStarter(starter)
+			time.Sleep(100 * time.Millisecond) // let Start start the exporter
+			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
+			span.End()
+			time.Sleep(100 * time.Millisecond) // the batcher queues the span
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+			Expect(collector.count()).To(BeNumerically(">", 0))
+		})
+
+		It("returns the flush error when the collector is unresponsive, within the flush timeout", func() {
+			ln, err := net.Listen("tcp4", "127.0.0.1:0")
 			Expect(err).NotTo(HaveOccurred())
-			otlpEndpoint = listener.Addr().String()
-			srv = mockOtlpSrv(buff)
+			DeferCleanup(ln.Close)
 			go func() {
-				defer GinkgoRecover()
-				if err := srv.Serve(listener); err != nil {
-					Expect(err).To(MatchError(http.ErrServerClosed))
+				// Accept connections and never answer, so the export hangs.
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					defer conn.Close()
 				}
 			}()
+			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", ln.Addr().String()))
+			errCh, cancel := runStarter(starter)
+			time.Sleep(100 * time.Millisecond)
+			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
+			span.End()
+			time.Sleep(100 * time.Millisecond)
+			start := time.Now()
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(HaveOccurred()))
+			Expect(time.Since(start)).To(BeNumerically("<", 7*time.Second))
 		})
-		AfterEach(func() {
-			buff.Reset()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+
+		It("rejects a second Start call", func() {
+			_, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", grpcEndpoint))
+			errCh, cancel := runStarter(starter)
 			defer cancel()
-			err := srv.Shutdown(ctx)
-			Expect(err).NotTo(HaveOccurred())
+			time.Sleep(100 * time.Millisecond)
+			Expect(starter.Start(context.Background())).NotTo(Succeed())
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
 		})
-		It("is testable", func() {
-			req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/v1", otlpEndpoint), http.NoBody)
-			Expect(err).NotTo(HaveOccurred())
-			res, err := http.DefaultClient.Do(req)
-			Expect(err).NotTo(HaveOccurred())
-			defer res.Body.Close()
-			Expect(res.StatusCode).To(Equal(http.StatusOK))
-		})
-		Describe("tracing", func() {
-			It("reports spans", func() {
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				tp, starter := tracing.NewTracerProvider(&tracing.Configuration{
-					ExporterType: "otlp_http",
-					OtlpEndpoint: otlpEndpoint,
-					SampleRatio:  1,
-				})
-				err := starter.Start(ctx)
-				Expect(err).NotTo(HaveOccurred())
-				tracer := tp.Tracer("tracing-test")
-				for i := 0; i < 512; i++ {
-					ctx1, span1 := tracer.Start(ctx, "span1")
-					_, span2 := tracer.Start(ctx1, "span2")
-					span2.End()
-					span1.End()
-				}
-				Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
-				err = starter.Shutdown(ctx)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(buff.String()).To(And(
-					ContainSubstring("User-Agent:[OTel OTLP Exporter"),
-					ContainSubstring("Content-Type:[application/x-protobuf]"),
-					ContainSubstring("unknown_service:tracing.test"),
-					ContainSubstring("span1"),
-				))
-			})
+
+		It("returns nil and flushes spans on cancel without any other call", func() {
+			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", grpcEndpoint))
+			errCh, cancel := runStarter(starter)
+			time.Sleep(100 * time.Millisecond)
+			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
+			span.End()
+			cancel()
+			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+			Eventually(collector.count, 5*time.Second).Should(BeNumerically(">", 0))
 		})
 	})
 })
@@ -106,10 +190,29 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func (b *syncBuffer) Reset() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf.Reset()
+func startHTTPCollector(buff *syncBuffer) (srv *http.Server, endpoint string) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	Expect(err).NotTo(HaveOccurred())
+	srv = mockOtlpSrv(buff)
+	go func() {
+		defer GinkgoRecover()
+		if err := srv.Serve(listener); err != nil {
+			Expect(err).To(MatchError(http.ErrServerClosed))
+		}
+	}()
+	return srv, listener.Addr().String()
+}
+
+func startGRPCCollector(collector *traceCollector) (srv *grpc.Server, endpoint string) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	Expect(err).NotTo(HaveOccurred())
+	srv = grpc.NewServer()
+	coltracepb.RegisterTraceServiceServer(srv, collector)
+	go func() {
+		defer GinkgoRecover()
+		_ = srv.Serve(listener)
+	}()
+	return srv, listener.Addr().String()
 }
 
 func mockOtlpSrv(buff *syncBuffer) *http.Server {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/nojyerac/go-lib/tracing"
 	. "github.com/onsi/ginkgo/v2"
@@ -37,11 +38,13 @@ var _ = Describe("file exporter", func() {
 		path := filepath.Join(dir, "trace.json")
 
 		tp, starter := tracing.NewTracerProvider(&tracing.Configuration{
-			ExporterType: "file",
+			ExporterType: exporterFile,
 			FilePath:     path,
 			SampleRatio:  1,
 		})
-		Expect(starter.Start(ctx)).To(Succeed())
+		errCh, cancel := runStarter(starter)
+		defer cancel()
+		Consistently(errCh, 100*time.Millisecond).ShouldNot(Receive())
 
 		info, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
@@ -51,10 +54,9 @@ var _ = Describe("file exporter", func() {
 		span.End()
 		Expect(openFDsFor(path)).To(BeNumerically(">", 0), "trace file should be open before shutdown")
 
-		shutdowner, ok := tp.(interface{ Shutdown(context.Context) error })
-		Expect(ok).To(BeTrue())
-		Expect(shutdowner.Shutdown(ctx)).To(Succeed())
-		Expect(openFDsFor(path)).To(BeZero(), "trace file should be closed after shutdown")
+		cancel()
+		Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+		Expect(openFDsFor(path)).To(BeZero(), "trace file should be closed after Start returns")
 
 		data, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
