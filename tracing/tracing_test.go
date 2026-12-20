@@ -233,7 +233,12 @@ var _ = Describe("Starter", func() {
 			}, 10*time.Second, 10*time.Millisecond).Should(BeTrue())
 			start := time.Now()
 			cancel()
-			Eventually(errCh, 10*time.Second).Should(Receive(HaveOccurred()))
+			// The flush error must be reported, not the plain cancel: a bare
+			// context.Canceled would mean the flush error was swallowed.
+			var flushErr error
+			Eventually(errCh, 10*time.Second).Should(Receive(&flushErr))
+			Expect(flushErr).To(HaveOccurred())
+			Expect(flushErr).NotTo(MatchError(context.Canceled))
 			Expect(time.Since(start)).To(BeNumerically("<", 7*time.Second))
 		})
 
