@@ -37,7 +37,8 @@ func main() {
 	// telemetry
 	logger := log.NewLogger(config.LogConfig)
 	ctx = log.WithLogger(ctx, logger)
-	tracing.NewTracerProvider(config.TraceConfig)
+	tp, traceStarter := tracing.NewTracerProvider(config.TraceConfig)
+	tracing.SetGlobal(tp)
 	mp, metricHandler, err := metrics.NewMetricProvider()
 	if err != nil {
 		logger.WithError(err).Panic("failed to create metric provider")
@@ -102,6 +103,13 @@ func main() {
 		defer wg.Done()
 		if err := hc.Start(ctx); err != nil && err != context.Canceled {
 			logger.WithError(err).Panic("health checker error")
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := traceStarter.Start(ctx); err != nil && err != context.Canceled {
+			logger.WithError(err).Panic("tracing error")
 		}
 	}()
 
