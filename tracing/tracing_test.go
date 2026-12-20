@@ -25,7 +25,10 @@ const exporterFile = "file"
 func runStarter(starter tracing.Starter) (<-chan error, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
-	go func() { errCh <- starter.Start(ctx) }()
+	go func() {
+		defer GinkgoRecover()
+		errCh <- starter.Start(ctx)
+	}()
 	return errCh, cancel
 }
 
@@ -59,14 +62,9 @@ var _ = Describe("Starter", func() {
 		}
 	}
 
-	DescribeTable("Start blocks until the context is canceled",
-		func(build func() *tracing.Configuration) {
-			_, starter := tracing.NewTracerProvider(build())
-			errCh, cancel := runStarter(starter)
-			Consistently(errCh, 200*time.Millisecond).ShouldNot(Receive())
-			cancel()
-			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
-		},
+	// starterConfigs builds one configuration per starter type. The file entry
+	// uses a temporary path that Start creates.
+	starterConfigs := []any{
 		Entry("noop", func() *tracing.Configuration {
 			return &tracing.Configuration{ExporterType: "noop"}
 		}),
@@ -86,7 +84,31 @@ var _ = Describe("Starter", func() {
 		Entry("otlp_grpc", func() *tracing.Configuration {
 			return otlpConfig("otlp_grpc", grpcEndpoint)
 		}),
-	)
+	}
+
+	blocksUntilCanceled := func(build func() *tracing.Configuration) {
+		_, starter := tracing.NewTracerProvider(build())
+		errCh, cancel := runStarter(starter)
+		Consistently(errCh, 200*time.Millisecond).ShouldNot(Receive())
+		cancel()
+		Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
+	}
+	rejectsSecondStart := func(build func() *tracing.Configuration) {
+		_, starter := tracing.NewTracerProvider(build())
+		errCh, cancel := runStarter(starter)
+		defer cancel()
+		// Let the first Start claim the starter before the second call.
+		time.Sleep(100 * time.Millisecond)
+		Expect(starter.Start(context.Background())).NotTo(Succeed())
+		cancel()
+		Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
+	}
+
+	DescribeTable("Start blocks until the context is canceled, then returns context.Canceled",
+		append([]any{blocksUntilCanceled}, starterConfigs...)...)
+
+	DescribeTable("rejects a second Start call",
+		append([]any{rejectsSecondStart}, starterConfigs...)...)
 
 	Describe("otlp_http", func() {
 		// The HTTP exporter is a synchronous syncer, so spans reach the collector
@@ -99,7 +121,7 @@ var _ = Describe("Starter", func() {
 			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
 			span.End()
 			cancel()
-			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+			Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
 			Expect(httpBuff.String()).To(And(
 				ContainSubstring("User-Agent:[OTel OTLP Exporter"),
 				ContainSubstring("Content-Type:[application/x-protobuf]"),
@@ -113,13 +135,12 @@ var _ = Describe("Starter", func() {
 		It("reports spans without an explicit Shutdown", func() {
 			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", grpcEndpoint))
 			errCh, cancel := runStarter(starter)
-			time.Sleep(100 * time.Millisecond) // let Start start the exporter
+			time.Sleep(100 * time.Millisecond) // readiness: Start must start the exporter first
 			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
 			span.End()
-			time.Sleep(100 * time.Millisecond) // the batcher queues the span
 			cancel()
-			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
-			Expect(collector.count()).To(BeNumerically(">", 0))
+			Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
+			Eventually(collector.count, 5*time.Second).Should(BeNumerically(">", 0))
 		})
 
 		It("returns the flush error when the collector is unresponsive, within the flush timeout", func() {
@@ -127,6 +148,7 @@ var _ = Describe("Starter", func() {
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(ln.Close)
 			go func() {
+				defer GinkgoRecover()
 				// Accept connections and never answer, so the export hangs.
 				for {
 					conn, err := ln.Accept()
@@ -138,34 +160,23 @@ var _ = Describe("Starter", func() {
 			}()
 			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", ln.Addr().String()))
 			errCh, cancel := runStarter(starter)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond) // readiness: Start must start the exporter first
 			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
 			span.End()
-			time.Sleep(100 * time.Millisecond)
 			start := time.Now()
 			cancel()
 			Eventually(errCh, 10*time.Second).Should(Receive(HaveOccurred()))
 			Expect(time.Since(start)).To(BeNumerically("<", 7*time.Second))
 		})
 
-		It("rejects a second Start call", func() {
-			_, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", grpcEndpoint))
-			errCh, cancel := runStarter(starter)
-			defer cancel()
-			time.Sleep(100 * time.Millisecond)
-			Expect(starter.Start(context.Background())).NotTo(Succeed())
-			cancel()
-			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
-		})
-
 		It("returns nil and flushes spans on cancel without any other call", func() {
 			tp, starter := tracing.NewTracerProvider(otlpConfig("otlp_grpc", grpcEndpoint))
 			errCh, cancel := runStarter(starter)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond) // readiness: Start must start the exporter first
 			_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
 			span.End()
 			cancel()
-			Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+			Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
 			Eventually(collector.count, 5*time.Second).Should(BeNumerically(">", 0))
 		})
 	})

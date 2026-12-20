@@ -2,6 +2,7 @@ package tracing_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"sync"
@@ -52,26 +53,38 @@ const (
 	testHeaders = "authorization=Bearer abc, x-tenant=acme"
 )
 
+// errStartNotReturned is returned by exportOnce when Start does not return
+// after cancel. It is distinct from context.DeadlineExceeded, which Start itself
+// can return.
+var errStartNotReturned = errors.New("exportOnce: Start did not return within 10s of cancel")
+
 // exportOnce starts the provider for cfg, ends one span, then cancels Start and
-// waits for it to return. It returns Start's result. The provider is shut down
-// by Start itself; the helper does no shutdown of its own.
+// waits for it to return. It returns Start's result, which is context.Canceled
+// after a clean stop. The provider is shut down by Start itself; the helper does
+// no shutdown of its own.
 func exportOnce(cfg *tracing.Configuration) error {
 	tp, starter := tracing.NewTracerProvider(cfg)
 	errCh, cancel := runStarter(starter)
 	defer cancel()
-	// Give Start a moment to start the exporter before spans are produced.
+	// Readiness: a span ended before Start has started the exporter is dropped.
 	time.Sleep(100 * time.Millisecond)
 	_, span := tp.Tracer("tracing-test").Start(context.Background(), "span1")
 	// The HTTP exporter is a synchronous syncer and may block on retries against
 	// a failing endpoint, so End runs in the background.
-	go span.End()
+	go func() {
+		defer GinkgoRecover()
+		span.End()
+	}()
+	// Give the export time to be handed to the exporter before Start is canceled.
+	// End has no observable completion for a retrying HTTP export, so this is a
+	// bounded wait, not a condition.
 	time.Sleep(100 * time.Millisecond)
 	cancel()
 	select {
 	case err := <-errCh:
 		return err
 	case <-time.After(10 * time.Second):
-		return context.DeadlineExceeded
+		return errStartNotReturned
 	}
 }
 
@@ -95,7 +108,7 @@ var _ = Describe("OTLP export options", func() {
 		It("exports in cleartext when insecure is unset", func() {
 			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1,
-			})).To(Succeed())
+			})).To(MatchError(context.Canceled))
 			Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
 		})
 
@@ -103,7 +116,7 @@ var _ = Describe("OTLP export options", func() {
 			insecure := true
 			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1, Insecure: &insecure,
-			})).To(Succeed())
+			})).To(MatchError(context.Canceled))
 			Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(ContainSubstring("span1"))
 		})
 
@@ -120,7 +133,7 @@ var _ = Describe("OTLP export options", func() {
 			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpHTTP, OtlpEndpoint: endpoint, SampleRatio: 1,
 				OtlpHeaders: testHeaders,
-			})).To(Succeed())
+			})).To(MatchError(context.Canceled))
 			Eventually(buff.String, 5*time.Second, 10*time.Millisecond).Should(And(
 				ContainSubstring("Authorization:[Bearer abc]"),
 				ContainSubstring("X-Tenant:[acme]"),
@@ -153,7 +166,7 @@ var _ = Describe("OTLP export options", func() {
 		It("exports in cleartext when insecure is unset", func() {
 			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpGRPC, OtlpEndpoint: endpoint, SampleRatio: 1,
-			})).To(Succeed())
+			})).To(MatchError(context.Canceled))
 			Eventually(collector.count, 5*time.Second).Should(BeNumerically(">", 0))
 		})
 
@@ -170,7 +183,7 @@ var _ = Describe("OTLP export options", func() {
 			Expect(exportOnce(&tracing.Configuration{
 				ExporterType: otlpGRPC, OtlpEndpoint: endpoint, SampleRatio: 1,
 				OtlpHeaders: testHeaders,
-			})).To(Succeed())
+			})).To(MatchError(context.Canceled))
 			Eventually(func() []string { return collector.header("x-tenant") }, 5*time.Second).
 				Should(ConsistOf("acme"))
 			Expect(collector.header("authorization")).To(ConsistOf("Bearer abc"))
@@ -188,7 +201,7 @@ var _ = Describe("OTLP export options", func() {
 				errCh, cancel := runStarter(starter)
 				defer cancel()
 				cancel()
-				Eventually(errCh, 10*time.Second).Should(Receive(BeNil()))
+				Eventually(errCh, 10*time.Second).Should(Receive(MatchError(context.Canceled)))
 			}).NotTo(Panic())
 		},
 		Entry("otlp_http without value", otlpHTTP, "novalue"),
