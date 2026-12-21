@@ -19,6 +19,7 @@ type Validator interface {
 type validator struct {
 	config *Configuration
 	nowFn  func() time.Time
+	keys   *jwksCache
 }
 
 type Option func(*validator)
@@ -31,6 +32,9 @@ func WithNow(nowFn func() time.Time) Option {
 	}
 }
 
+// NewValidator returns a validator. When config.JWKSURL is set it verifies
+// asymmetric tokens against the published key set; otherwise it verifies HMAC
+// tokens with config.HMACSecret.
 func NewValidator(config *Configuration, opts ...Option) Validator {
 	v := &validator{
 		config: config,
@@ -39,15 +43,21 @@ func NewValidator(config *Configuration, opts ...Option) Validator {
 	for _, opt := range opts {
 		opt(v)
 	}
+	if config != nil && strings.TrimSpace(config.JWKSURL) != "" {
+		v.keys = newJWKSCache(config.JWKSURL, v.nowFn, nil)
+	}
 	return v
 }
 
-func (v *validator) Validate(_ context.Context, token string) (*Claims, error) {
+func (v *validator) Validate(ctx context.Context, token string) (*Claims, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, ErrMissingToken
 	}
 	if v == nil || v.config == nil {
 		return nil, fmt.Errorf("auth validator not configured: %w", ErrInvalidToken)
+	}
+	if v.keys != nil {
+		return v.validateAsymmetric(ctx, token)
 	}
 	if strings.TrimSpace(v.config.HMACSecret) == "" {
 		return nil, fmt.Errorf("auth hmac secret is empty: %w", ErrInvalidToken)
