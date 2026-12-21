@@ -2,7 +2,10 @@ package authz
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+
+	"github.com/nojyerac/go-lib/auth"
 )
 
 type PolicyMap map[string]Requirement
@@ -59,6 +62,46 @@ func (p PolicyMap) Requirement(operation string) (Requirement, bool) {
 	}
 
 	return bestRequirement, true
+}
+
+// Authorize checks claims against the policy for operation. An operation with
+// no policy and no Public marker is denied.
+func (p PolicyMap) Authorize(claims *auth.Claims, operation string) error {
+	requirement, ok := p.Requirement(operation)
+	if !ok {
+		return auth.ErrPermissionDenied
+	}
+	return Authorize(claims, requirement)
+}
+
+// Uncovered returns the sorted, de-duplicated routes that have neither a
+// policy nor the Public marker. Intended for a startup check.
+func (p PolicyMap) Uncovered(routes ...string) []string {
+	seen := make(map[string]struct{}, len(routes))
+	var gaps []string
+	for _, route := range routes {
+		key := normalizeOperationKey(route)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		if _, ok := p.Requirement(key); !ok {
+			gaps = append(gaps, key)
+		}
+	}
+	sort.Strings(gaps)
+	return gaps
+}
+
+// VerifyCoverage returns an error naming every route from Uncovered, or nil
+// when all routes are covered.
+func (p PolicyMap) VerifyCoverage(routes ...string) error {
+	gaps := p.Uncovered(routes...)
+	if len(gaps) == 0 {
+		return nil
+	}
+	return fmt.Errorf("authz: %d route(s) have neither a policy nor Public(): %s",
+		len(gaps), strings.Join(gaps, ", "))
 }
 
 func HTTPOperation(method, path string) string {
