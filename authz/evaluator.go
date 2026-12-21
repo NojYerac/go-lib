@@ -5,6 +5,9 @@ import "github.com/nojyerac/go-lib/auth"
 type Requirement struct {
 	AnyOf []string
 	AllOf []string
+	// public marks a route that is reachable without a token. It is set only
+	// through Public(), so an empty Requirement never grants anonymous access.
+	public bool
 }
 
 func RequireAny(roles ...string) Requirement {
@@ -15,11 +18,25 @@ func RequireAll(roles ...string) Requirement {
 	return Requirement{AllOf: normalizeRoles(roles)}
 }
 
+// Public returns the explicit marker for a route that must be reachable
+// without claims. Routes that are not in a PolicyMap at all are denied.
+func Public() Requirement {
+	return Requirement{public: true}
+}
+
+// IsPublic reports whether the requirement is the Public marker.
+func (r Requirement) IsPublic() bool {
+	return r.public
+}
+
 func (r Requirement) IsEmpty() bool {
-	return len(r.AnyOf) == 0 && len(r.AllOf) == 0
+	return !r.public && len(r.AnyOf) == 0 && len(r.AllOf) == 0
 }
 
 func (r Requirement) SatisfiedBy(claims *auth.Claims) bool {
+	if r.public {
+		return true
+	}
 	if r.IsEmpty() {
 		return true
 	}
