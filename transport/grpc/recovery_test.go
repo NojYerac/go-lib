@@ -2,7 +2,9 @@ package grpc_test
 
 import (
 	"context"
+	"encoding/json"
 	"net"
+	"strings"
 
 	"github.com/nojyerac/go-lib/auth"
 	"github.com/nojyerac/go-lib/authz"
@@ -21,6 +23,9 @@ import (
 const (
 	unaryEchoMethod  = "/grpc.examples.echo.Echo/UnaryEcho"
 	streamEchoMethod = "/grpc.examples.echo.Echo/BidirectionalStreamingEcho"
+
+	panicClientMessage = "internal error"
+	panicLogMessage    = "recovered from panic in gRPC server"
 )
 
 type panickingValidator struct{}
@@ -63,7 +68,30 @@ func startEcho(opts ...grpc.ServerOption) pb.EchoClient {
 func expectRecovered(err error) {
 	GinkgoHelper()
 	Expect(status.Code(err)).To(Equal(codes.Internal))
-	Expect(status.Convert(err).Message()).To(Equal(errMock.Error()))
+	Expect(status.Convert(err).Message()).To(Equal(panicClientMessage))
+}
+
+// expectPanicLogged checks that exactly one log entry carries the panic value,
+// and that it is the recovery handler's entry with the panicking stack.
+func expectPanicLogged(method, stackFile string) {
+	GinkgoHelper()
+	var entries []map[string]any
+	for _, line := range strings.Split(b.String(), "\n") {
+		if !strings.Contains(line, errMock.Error()) {
+			continue
+		}
+		entry := map[string]any{}
+		Expect(json.Unmarshal([]byte(line), &entry)).To(Succeed())
+		entries = append(entries, entry)
+	}
+	Expect(entries).To(HaveLen(1))
+	Expect(entries[0]).To(SatisfyAll(
+		HaveKeyWithValue("level", "error"),
+		HaveKeyWithValue("msg", panicLogMessage),
+		HaveKeyWithValue("panic", errMock.Error()),
+		HaveKeyWithValue("grpc.method", method),
+		HaveKeyWithValue("stack", ContainSubstring(stackFile)),
+	))
 }
 
 func callUnary(ctx context.Context, c pb.EchoClient, msg string) error {
@@ -86,6 +114,7 @@ var _ = Describe("panic recovery around caller interceptors", func() {
 
 	BeforeEach(func() {
 		ctx = metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer token")
+		b.Reset()
 	})
 
 	It("recovers a panic in a chained unary interceptor", func() {
@@ -95,6 +124,7 @@ var _ = Describe("panic recovery around caller interceptors", func() {
 			},
 		))
 		expectRecovered(callUnary(ctx, c, testEchoMessage))
+		expectPanicLogged(unaryEchoMethod, "recovery_test.go")
 	})
 
 	It("recovers a panic in a chained stream interceptor", func() {
@@ -104,16 +134,19 @@ var _ = Describe("panic recovery around caller interceptors", func() {
 			},
 		))
 		expectRecovered(callStream(ctx, c, testEchoMessage))
+		expectPanicLogged(streamEchoMethod, "recovery_test.go")
 	})
 
 	It("recovers a panic in the unary auth interceptor", func() {
 		c := startEcho(panickingAuthOptions()...)
 		expectRecovered(callUnary(ctx, c, testEchoMessage))
+		expectPanicLogged(unaryEchoMethod, "recovery_test.go")
 	})
 
 	It("recovers a panic in the stream auth interceptor", func() {
 		c := startEcho(panickingAuthOptions()...)
 		expectRecovered(callStream(ctx, c, testEchoMessage))
+		expectPanicLogged(streamEchoMethod, "recovery_test.go")
 	})
 
 	It("returns a unary handler panic to caller interceptors as an error", func() {
@@ -129,6 +162,7 @@ var _ = Describe("panic recovery around caller interceptors", func() {
 		var err error
 		Expect(seen).To(Receive(&err))
 		expectRecovered(err)
+		expectPanicLogged(unaryEchoMethod, "grpc_test.go")
 	})
 
 	It("returns a stream handler panic to caller interceptors as an error", func() {
@@ -144,5 +178,6 @@ var _ = Describe("panic recovery around caller interceptors", func() {
 		var err error
 		Expect(seen).To(Receive(&err))
 		expectRecovered(err)
+		expectPanicLogged(streamEchoMethod, "grpc_test.go")
 	})
 })
