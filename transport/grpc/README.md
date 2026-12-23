@@ -31,6 +31,13 @@ when connection state is `Ready` or `Idle`.
 - logging interceptors
 - panic recovery interceptors
 
+A panic in a handler, or in an interceptor added with
+`grpc.ChainUnaryInterceptor` or `grpc.ChainStreamInterceptor` (including
+`AuthServerOptions`), is returned as `codes.Internal` with the panic value.
+grpc runs `grpc.UnaryInterceptor` and `grpc.StreamInterceptor` ahead of every
+chained interceptor, so a panic in one of those is not recovered and stops the
+process. Add interceptors with the chain options.
+
 `AuthServerOptions` provides auth interceptors for unary and stream RPCs.
 Only RPCs present in the policy map are enforced. Missing/invalid tokens map to
 `Unauthenticated`; failed role checks map to `PermissionDenied`.

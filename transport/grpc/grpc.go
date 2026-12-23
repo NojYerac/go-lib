@@ -86,8 +86,20 @@ func clientConn(
 
 // NewServer returns a pointer to a new gRPC server. It takes a function to register
 // services, which allows metrics to be registered on each service.
+//
+// A panic in a handler or in an interceptor added with grpc.ChainUnaryInterceptor
+// or grpc.ChainStreamInterceptor is returned as codes.Internal. grpc runs
+// grpc.UnaryInterceptor and grpc.StreamInterceptor ahead of every chained
+// interceptor, so a panic in one of those is not recovered.
 func NewServer(registerServices func(*grpc.Server), opts ...grpc.ServerOption) *grpc.Server {
 	initialize()
+	// Chained interceptors run in the order they are added, so this recovery goes
+	// ahead of the caller's opts. The one at the end of the library chain stays:
+	// it turns a handler panic into an error that the other interceptors see.
+	opts = append([]grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(unaryServerRecoveryInterceptor()),
+		grpc.ChainStreamInterceptor(streamServerRecoveryInterceptor()),
+	}, opts...)
 	opts = append(opts,
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(unaryServerInterceptor()...),
@@ -168,7 +180,7 @@ func streamServerInterceptor() []grpc.StreamServerInterceptor {
 		grpc_prometheus.StreamServerInterceptor,
 		streamServerCtxWithLoggerInterceptor(),
 		logging.StreamServerInterceptor(InterceptorLogger()),
-		recovery.StreamServerInterceptor(recovery.WithRecoveryHandler(recoverPanic)),
+		streamServerRecoveryInterceptor(),
 	}
 }
 
@@ -186,8 +198,16 @@ func unaryServerInterceptor() []grpc.UnaryServerInterceptor {
 		grpc_prometheus.UnaryServerInterceptor,
 		unaryServerCtxWithLoggerInterceptor(),
 		logging.UnaryServerInterceptor(InterceptorLogger()),
-		recovery.UnaryServerInterceptor(recovery.WithRecoveryHandler(recoverPanic)),
+		unaryServerRecoveryInterceptor(),
 	}
+}
+
+func unaryServerRecoveryInterceptor() grpc.UnaryServerInterceptor {
+	return recovery.UnaryServerInterceptor(recovery.WithRecoveryHandler(recoverPanic))
+}
+
+func streamServerRecoveryInterceptor() grpc.StreamServerInterceptor {
+	return recovery.StreamServerInterceptor(recovery.WithRecoveryHandler(recoverPanic))
 }
 
 // recoverPanic reports a recovered panic as codes.Internal with the panic value.
