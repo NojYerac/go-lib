@@ -25,9 +25,8 @@ upgrade:
 - Write each HTTP policy as the route's own pattern or an exact path. An entry
   that only resembles the route is ignored, and a trailing slash matters. See
   the [HTTP rules](./transport/http/README.md).
-- Check the map at startup, passing every route you expose. For HTTP,
-  `VerifyCoverage` matches by path alone, so it can pass a route that the
-  middleware refuses:
+- Check the map at startup, passing every route you expose. For HTTP, pass each
+  one as `"METHOD /path"`, with the path written as its registered pattern:
 
   ```go
   if err := policies.VerifyCoverage(routes...); err != nil {

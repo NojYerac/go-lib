@@ -56,10 +56,18 @@ So:
 - `HEAD` needs its own policy, although `ServeMux` serves it from a `GET`
   pattern.
 
-`VerifyCoverage` only checks the operations you pass it, and it matches by path
-alone. It can report a route as covered that the middleware refuses, such as
-`/api/users/export` next to `/api/users/{id}`. Give every route an entry written
-as its pattern.
+The policy keys are read once, when the server serves its first request. Fill the
+map before then; a key added later is not seen.
+
+`VerifyCoverage` follows the same pattern rule, so pass it each route as
+`"METHOD /path"`, with the path exactly as registered (with `/api`, and with any
+trailing slash). It only checks what you pass:
+
+- A route needs an entry written as its pattern. Exact-path entries for some
+  requests on a wildcard route do not cover the route.
+- A `GET` route also serves `HEAD`. Pass `"HEAD /path"` too if you need it.
+- Always give the method. A string without one is looked up as a gRPC method
+  name, which this middleware never matches.
 
 The utility endpoints below do not pass through the middleware and need no
 policy.
