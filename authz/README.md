@@ -59,6 +59,14 @@ are denied by default. The auth middleware in `transport/http` and
 HTTP middleware is stricter than `Requirement`: it applies an entry only to the
 route it was written for.
 
+**Behaviour change for consumers:** `Uncovered` and `VerifyCoverage` now follow
+the HTTP middleware's rule instead of `Requirement`'s, so a startup check that
+passed before can now fail. It fails for a route with no entry of its own, such
+as `/v1/flags/export` beside `/v1/flags/{id}`, a subtree whose key lost its
+trailing slash, or a request path such as `/v1/flags/123` passed in place of its
+pattern. `:id` and `*` are wildcards in a key, but literal text in a route, as
+they are to `ServeMux`.
+
 At startup, pass every route the service exposes to `VerifyCoverage`. It returns
 an error naming each route that has neither a policy nor `Public()`:
 
@@ -68,8 +76,10 @@ if err := policies.VerifyCoverage(routes...); err != nil {
 }
 ```
 
-Use operation keys such as `GET /v1/flags` (HTTP) or
-`/flag.v1.FlagService/GetFlag` (gRPC).
+Pass HTTP routes as `"METHOD /path"`, with the path written as its `ServeMux`
+pattern, and gRPC methods as `/flag.v1.FlagService/GetFlag`. `HTTPOperation`
+drops a trailing slash, so write a subtree route such as `"GET /v1/docs/"` as a
+string.
 
 For HTTP policies, path-parameter templates are supported in keys, including
 `{id}` and `:id` segment formats (for example, `GET /v1/flags/{id}`).

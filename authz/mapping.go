@@ -2,10 +2,12 @@ package authz
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/nojyerac/go-lib/auth"
+	"github.com/nojyerac/go-lib/internal/httproute"
 )
 
 type PolicyMap map[string]Requirement
@@ -76,7 +78,14 @@ func (p PolicyMap) Authorize(claims *auth.Claims, operation string) error {
 
 // Uncovered returns the sorted, de-duplicated routes that have neither a
 // policy nor the Public marker. Intended for a startup check.
+//
+// An HTTP route is "METHOD /path", with the path written as the ServeMux pattern.
+// It is covered by the rule of the transport/http auth middleware, which is
+// stricter than Requirement: the key's method is the route's, literals equal
+// literals and a wildcard stands for the same kind of wildcard. A string without
+// a method is looked up as an exact key, as for a gRPC method name.
 func (p PolicyMap) Uncovered(routes ...string) []string {
+	keys := httproute.ParseKeys(p)
 	seen := make(map[string]struct{}, len(routes))
 	var gaps []string
 	for _, route := range routes {
@@ -85,12 +94,25 @@ func (p PolicyMap) Uncovered(routes ...string) []string {
 			continue
 		}
 		seen[key] = struct{}{}
-		if _, ok := p.Requirement(key); !ok {
+		if !p.covers(keys, key) {
 			gaps = append(gaps, key)
 		}
 	}
 	sort.Strings(gaps)
 	return gaps
+}
+
+// covers reports whether route has an entry. keys are the parsed keys of p.
+func (p PolicyMap) covers(keys []httproute.Key, route string) bool {
+	method, path, isHTTP := strings.Cut(route, " ")
+	if !isHTTP {
+		_, ok := p[route]
+		return ok
+	}
+	pattern := httproute.PatternSegments(path)
+	return slices.ContainsFunc(keys, func(k httproute.Key) bool {
+		return k.HasMethod(method) && k.MatchesPattern(pattern)
+	})
 }
 
 // VerifyCoverage returns an error naming every route from Uncovered, or nil
