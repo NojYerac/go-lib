@@ -5,17 +5,19 @@ import (
 	"fmt"
 	"sync"
 
-	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware"
-	grpc_recovery "github.com/grpc-ecosystem/go-grpc-middleware/recovery"
+	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware/v2"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	grpc_prometheus "github.com/grpc-ecosystem/go-grpc-prometheus"
 	"github.com/nojyerac/go-lib/health"
 	"github.com/nojyerac/go-lib/log"
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -166,7 +168,7 @@ func streamServerInterceptor() []grpc.StreamServerInterceptor {
 		grpc_prometheus.StreamServerInterceptor,
 		streamServerCtxWithLoggerInterceptor(),
 		logging.StreamServerInterceptor(InterceptorLogger()),
-		grpc_recovery.StreamServerInterceptor(),
+		recovery.StreamServerInterceptor(recovery.WithRecoveryHandler(recoverPanic)),
 	}
 }
 
@@ -184,8 +186,15 @@ func unaryServerInterceptor() []grpc.UnaryServerInterceptor {
 		grpc_prometheus.UnaryServerInterceptor,
 		unaryServerCtxWithLoggerInterceptor(),
 		logging.UnaryServerInterceptor(InterceptorLogger()),
-		grpc_recovery.UnaryServerInterceptor(),
+		recovery.UnaryServerInterceptor(recovery.WithRecoveryHandler(recoverPanic)),
 	}
+}
+
+// recoverPanic reports a recovered panic as codes.Internal with the panic value.
+// The go-grpc-middleware v2 default instead returns codes.Unknown and sends the
+// stack trace to the client.
+func recoverPanic(p any) error {
+	return status.Errorf(codes.Internal, "%v", p)
 }
 
 func unaryServerCtxWithLoggerInterceptor() grpc.UnaryServerInterceptor {
