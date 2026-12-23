@@ -7,6 +7,34 @@
 > **Personal toolkit for Go microservices**  
 > Opinionated, reusable building blocks extracted from real projects.
 
+## Behaviour change: auth middleware is default-deny
+
+`transporthttp.WithAuthMiddleware`, `transportgrpc.AuthServerOptions` and the
+two gRPC auth interceptors now refuse a route or method that has no policy.
+Before this change they ran its handler with no authentication.
+
+If your policy map is incomplete, requests that used to succeed now get
+`401`/`403` (HTTP) or `Unauthenticated`/`PermissionDenied` (gRPC). Before you
+upgrade:
+
+- Give every route a policy, or mark it `authz.Public()` to allow callers
+  without a token. `Public()` routes no longer read the token at all, so their
+  handlers get no claims.
+- HTTP `HEAD` requests need their own `HEAD` policy, even where a `GET` pattern
+  serves them.
+- Check the map at startup, passing every route you expose:
+
+  ```go
+  if err := policies.VerifyCoverage(routes...); err != nil {
+      log.Fatal(err)
+  }
+  ```
+
+`/livez`, `/version`, `/healthz`, `/metrics` and the standard gRPC health and
+reflection methods stay reachable without a policy. See the
+[HTTP](./transport/http/README.md) and [gRPC](./transport/grpc/README.md)
+details.
+
 ## Why This Exists
 
 This is a **personal library** built to capture patterns I've used across multiple Go microservices. Instead of copying boilerplate between projects, I've extracted common components into a shared toolkit.

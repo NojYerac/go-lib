@@ -43,9 +43,23 @@ grpc runs `grpc.UnaryInterceptor` and `grpc.StreamInterceptor` ahead of every
 chained interceptor, so a panic in one of those is not recovered and stops the
 process. Add interceptors with the chain options.
 
-`AuthServerOptions` provides auth interceptors for unary and stream RPCs.
-Only RPCs present in the policy map are enforced. Missing/invalid tokens map to
-`Unauthenticated`; failed role checks map to `PermissionDenied`.
+`AuthServerOptions` provides auth interceptors for unary and stream RPCs. They
+are default-deny:
+
+| Method's policy  | No or invalid token | Valid token                                  |
+| ---------------- | ------------------- | -------------------------------------------- |
+| `authz.Public()` | runs, no claims     | runs, no claims (token unread)               |
+| role requirement | `Unauthenticated`   | runs if satisfied, else `PermissionDenied`   |
+| none             | `Unauthenticated`   | `PermissionDenied`                           |
+
+**Behaviour change:** a method with no policy used to run without
+authentication. Pass every method to `policies.VerifyCoverage` at startup.
+
+The standard health (`grpc.health.v1.Health`) and server reflection (`v1` and
+`v1alpha`) methods are exempt while the map has no policy for them, so they run
+without a token if you register those services. Set a policy to protect one.
+`VerifyCoverage` does not know about the exemption: leave these methods out of
+the list you pass it unless you give them a policy.
 
 ## Example
 
