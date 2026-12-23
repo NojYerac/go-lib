@@ -33,7 +33,12 @@ when connection state is `Ready` or `Idle`.
 
 A panic in a handler, or in an interceptor added with
 `grpc.ChainUnaryInterceptor` or `grpc.ChainStreamInterceptor` (including
-`AuthServerOptions`), is returned as `codes.Internal` with the panic value.
+`AuthServerOptions`), is returned as `codes.Internal` with the message
+`internal error`. The panic value and stack are not sent to the client; they are
+logged once, at error level, with the server logger. Set it with `SetLogger` or
+`log.SetDefaultCtxLogger` before the first `NewServer` or `ClientConn`:
+without one the server logger discards its output, and the panic leaves no
+record.
 grpc runs `grpc.UnaryInterceptor` and `grpc.StreamInterceptor` ahead of every
 chained interceptor, so a panic in one of those is not recovered and stops the
 process. Add interceptors with the chain options.

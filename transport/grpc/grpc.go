@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"sync"
 
 	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware/v2"
@@ -19,6 +20,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
+
+// panicMessage is all a client is told about a recovered panic.
+const panicMessage = "internal error"
 
 var (
 	ini        bool
@@ -88,9 +92,12 @@ func clientConn(
 // services, which allows metrics to be registered on each service.
 //
 // A panic in a handler or in an interceptor added with grpc.ChainUnaryInterceptor
-// or grpc.ChainStreamInterceptor is returned as codes.Internal. grpc runs
-// grpc.UnaryInterceptor and grpc.StreamInterceptor ahead of every chained
-// interceptor, so a panic in one of those is not recovered.
+// or grpc.ChainStreamInterceptor is logged with its value and stack by the
+// server logger (see SetLogger) and returned as codes.Internal with the message
+// "internal error". The panic value is not sent to the client, so without a
+// server logger the panic leaves no record. grpc runs grpc.UnaryInterceptor and
+// grpc.StreamInterceptor ahead of every chained interceptor, so a panic in one
+// of those is not recovered.
 func NewServer(registerServices func(*grpc.Server), opts ...grpc.ServerOption) *grpc.Server {
 	initialize()
 	// Chained interceptors run in the order they are added, so this recovery goes
@@ -203,18 +210,25 @@ func unaryServerInterceptor() []grpc.UnaryServerInterceptor {
 }
 
 func unaryServerRecoveryInterceptor() grpc.UnaryServerInterceptor {
-	return recovery.UnaryServerInterceptor(recovery.WithRecoveryHandler(recoverPanic))
+	return recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(recoverPanic))
 }
 
 func streamServerRecoveryInterceptor() grpc.StreamServerInterceptor {
-	return recovery.StreamServerInterceptor(recovery.WithRecoveryHandler(recoverPanic))
+	return recovery.StreamServerInterceptor(recovery.WithRecoveryHandlerContext(recoverPanic))
 }
 
-// recoverPanic reports a recovered panic as codes.Internal with the panic value.
-// The go-grpc-middleware v2 default instead returns codes.Unknown and sends the
+// recoverPanic logs a recovered panic and reports it as codes.Internal with a
+// generic message, so the value and stack stay on the server. The
+// go-grpc-middleware v2 default instead returns codes.Unknown and sends the
 // stack trace to the client.
-func recoverPanic(p any) error {
-	return status.Errorf(codes.Internal, "%v", p)
+func recoverPanic(ctx context.Context, p any) error {
+	method, _ := grpc.Method(ctx)
+	grpcLogger.WithFields(logrus.Fields{
+		"grpc.method": method,
+		"panic":       fmt.Sprint(p),
+		"stack":       string(debug.Stack()),
+	}).Error("recovered from panic in gRPC server")
+	return status.Error(codes.Internal, panicMessage)
 }
 
 func unaryServerCtxWithLoggerInterceptor() grpc.UnaryServerInterceptor {

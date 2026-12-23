@@ -27,7 +27,7 @@ const (
 
 const (
 	triggerPanic = "panic"
-	rpcErrorText = "rpc error: code = Internal desc = mock error"
+	rpcErrorText = "rpc error: code = Internal desc = internal error"
 	bufSz        = 1024 * 1024
 )
 
