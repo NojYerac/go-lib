@@ -26,10 +26,19 @@ type Configuration struct {
 - `WithHTTP(http.Server)`
 - `WithGRPC(*grpc.Server)`
 - `WithListener(net.Listener)`
+- `WithShutdownTimeout(time.Duration)`
 - `Server.Start(context.Context) error`
 
-`Start` blocks until context cancellation, then gracefully stops the gRPC server
-and closes listeners.
+`Start` blocks until context cancellation. It then stops accepting connections
+and returns after in-flight gRPC and HTTP requests finish.
+
+The wait is limited to 15 seconds, or the value of `WithShutdownTimeout`. When it
+expires, the remaining connections are closed, a warning is logged, and `Start`
+returns `nil` without waiting for handlers that are still running. Hijacked HTTP
+connections are not waited for.
+
+HTTP requests are passed to the `ServeHTTP` method of the server given to
+`WithHTTP`; `Start` does not call its `Listen` method.
 
 ## Example (HTTP + gRPC)
 
