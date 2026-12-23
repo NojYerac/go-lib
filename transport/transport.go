@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -16,12 +17,19 @@ import (
 	"google.golang.org/grpc"
 )
 
+// Defaults for the Configuration timeouts. The server reads the timeouts from its
+// Configuration; these only fill in the fields that are left at zero.
 const (
-	defaultShutdownTimeout = 15 * time.Second
-	forceStopTimeout       = time.Second
-	readHeaderTimeout      = 10 * time.Second
+	defaultShutdownTimeout   = 15 * time.Second
+	defaultForceStopTimeout  = time.Second
+	defaultReadHeaderTimeout = 10 * time.Second
 )
 
+// Configuration configures a Server.
+//
+// A timeout of zero means its default and a negative timeout is invalid. In
+// config files and environment variables, give timeouts with a unit, such as
+// "30s": a bare number is read as nanoseconds.
 type Configuration struct {
 	NoTLS    bool   `config:"no_tls"`
 	PubCert  string `config:"tls_public_cert" validate:"required_unless=NoTLS true"`
@@ -29,13 +37,49 @@ type Configuration struct {
 	RootCA   string `config:"tls_root_ca"`
 	Hostname string `config:"hostname" validate:"required,hostname_rfc1123"`
 	Port     string `config:"port" validate:"required,numeric,min=1,max=65535"`
+	// ShutdownTimeout is how long Start waits for in-flight requests before it
+	// closes their connections. The default is 15 seconds.
+	ShutdownTimeout time.Duration `config:"shutdown_timeout" validate:"min=0s"`
+	// ForceStopTimeout is how much longer Start waits for the gRPC server to stop
+	// after ShutdownTimeout has expired. The default is 1 second.
+	ForceStopTimeout time.Duration `config:"force_stop_timeout" validate:"min=0s"`
+	// ReadHeaderTimeout is how long the HTTP server waits for a client to send
+	// the request headers. The default is 10 seconds.
+	ReadHeaderTimeout time.Duration `config:"read_header_timeout" validate:"min=0s"`
 }
 
 func NewConfiguration() *Configuration {
 	return &Configuration{
-		Hostname: "0.0.0.0",
-		Port:     "80",
+		Hostname:          "0.0.0.0",
+		Port:              "80",
+		ShutdownTimeout:   defaultShutdownTimeout,
+		ForceStopTimeout:  defaultForceStopTimeout,
+		ReadHeaderTimeout: defaultReadHeaderTimeout,
 	}
+}
+
+// withDefaultTimeouts returns a copy of c in which every timeout that is zero has
+// its default, so that a Configuration built by hand works like one from
+// NewConfiguration.
+func (c *Configuration) withDefaultTimeouts() (Configuration, error) {
+	resolved := *c
+	for _, t := range []struct {
+		name     string
+		value    *time.Duration
+		fallback time.Duration
+	}{
+		{"shutdown_timeout", &resolved.ShutdownTimeout, defaultShutdownTimeout},
+		{"force_stop_timeout", &resolved.ForceStopTimeout, defaultForceStopTimeout},
+		{"read_header_timeout", &resolved.ReadHeaderTimeout, defaultReadHeaderTimeout},
+	} {
+		if *t.value < 0 {
+			return resolved, fmt.Errorf("%s must not be negative: %s", t.name, *t.value)
+		}
+		if *t.value == 0 {
+			*t.value = t.fallback
+		}
+	}
+	return resolved, nil
 }
 
 type Server interface {
@@ -43,10 +87,10 @@ type Server interface {
 }
 
 type server struct {
-	grpcServer      *grpc.Server
-	httpServer      libhttp.Server
-	listener        net.Listener
-	shutdownTimeout time.Duration
+	config     Configuration
+	grpcServer *grpc.Server
+	httpServer libhttp.Server
+	listener   net.Listener
 }
 
 func getListener(target string, config *Configuration) (net.Listener, error) {
@@ -63,15 +107,21 @@ func getListener(target string, config *Configuration) (net.Listener, error) {
 	})
 }
 
+// NewServer returns a Server that listens as config says. It copies config, so
+// later changes to it have no effect.
 func NewServer(config *Configuration, opts ...Option) (Server, error) {
+	resolved, err := config.withDefaultTimeouts()
+	if err != nil {
+		return nil, err
+	}
 	target := net.JoinHostPort(config.Hostname, config.Port)
 	listener, err := getListener(target, config)
 	if err != nil {
 		return nil, err
 	}
 	s := &server{
-		listener:        listener,
-		shutdownTimeout: defaultShutdownTimeout,
+		config:   resolved,
+		listener: listener,
 	}
 	for _, applyOpt := range opts {
 		applyOpt(s)
@@ -99,22 +149,11 @@ func WithListener(l net.Listener) Option {
 	}
 }
 
-// WithShutdownTimeout sets how long Start waits for in-flight requests before it
-// closes their connections. The default is 15 seconds. A duration of zero or
-// less keeps the default.
-func WithShutdownTimeout(d time.Duration) Option {
-	return func(s *server) {
-		if d > 0 {
-			s.shutdownTimeout = d
-		}
-	}
-}
-
 // Start serves until the context is canceled or the listener fails. It then
 // stops accepting connections and returns after the in-flight gRPC and HTTP
 // requests have finished.
 //
-// The wait is limited by the shutdown timeout (see WithShutdownTimeout). When it
+// The wait is limited by Configuration.ShutdownTimeout. When it
 // expires, the remaining connections are closed, which cancels their request
 // contexts, a warning is logged, and Start returns without waiting for handlers
 // that are still running. Hijacked HTTP connections are not waited for.
@@ -136,7 +175,7 @@ func (s *server) Start(ctx context.Context) error {
 	if s.httpServer != nil {
 		httpServer = &http.Server{
 			Handler:           s.httpServer,
-			ReadHeaderTimeout: readHeaderTimeout,
+			ReadHeaderTimeout: s.config.ReadHeaderTimeout,
 		}
 		go serveHTTP(logger, httpServer, m.Match(cmux.HTTP1Fast()))
 	}
@@ -166,7 +205,7 @@ func (s *server) Start(ctx context.Context) error {
 
 // shutdown drains both servers at once, sharing one shutdown timeout.
 func (s *server) shutdown(ctx context.Context, logger logrus.FieldLogger, httpServer *http.Server) {
-	ctx, cancel := context.WithTimeout(ctx, s.shutdownTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.config.ShutdownTimeout)
 	defer cancel()
 
 	var wg sync.WaitGroup
@@ -174,7 +213,7 @@ func (s *server) shutdown(ctx context.Context, logger logrus.FieldLogger, httpSe
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			stopGRPC(ctx, logger, s.grpcServer)
+			stopGRPC(ctx, logger, s.grpcServer, s.config.ForceStopTimeout)
 		}()
 	}
 	if httpServer != nil {
@@ -207,7 +246,7 @@ func isClosed(err error) bool {
 		errors.Is(err, net.ErrClosed)
 }
 
-func stopGRPC(ctx context.Context, logger logrus.FieldLogger, g *grpc.Server) {
+func stopGRPC(ctx context.Context, logger logrus.FieldLogger, g *grpc.Server, forceStopTimeout time.Duration) {
 	select {
 	case <-inBackground(g.GracefulStop):
 	case <-ctx.Done():
