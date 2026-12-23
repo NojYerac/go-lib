@@ -63,6 +63,9 @@ if err := srv.Start(ctx); err != nil {
 
 ## Example (HTTP + gRPC with AuthN/AuthZ)
 
+Both auth layers are default-deny: a route or method with no policy is refused.
+Check each map with `VerifyCoverage` at startup.
+
 ```go
 validator := auth.NewValidator(authConfig)
 

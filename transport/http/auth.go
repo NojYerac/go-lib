@@ -7,6 +7,12 @@ import (
 	"github.com/nojyerac/go-lib/authz"
 )
 
+// WithAuthMiddleware authenticates and authorizes every route added with Handle
+// or HandleFunc. A route with no policy is refused: 401 without a valid token,
+// 403 with one. Only a route whose policy is authz.Public() runs without a token.
+// A policy is a route's own if its path is the route's pattern or the request's
+// exact path. The server's own utility endpoints do not pass through the
+// middleware.
 func WithAuthMiddleware(validator auth.Validator, policies authz.PolicyMap) Option {
 	return WithMiddleware(authMiddleware(validator, policies))
 }
@@ -14,8 +20,8 @@ func WithAuthMiddleware(validator auth.Validator, policies authz.PolicyMap) Opti
 func authMiddleware(validator auth.Validator, policies authz.PolicyMap) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			requirement, ok := policies.Requirement(authz.HTTPOperation(r.Method, r.URL.Path))
-			if !ok {
+			requirement, covered := routedRequirement(policies, r)
+			if covered && requirement.IsPublic() {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -29,6 +35,11 @@ func authMiddleware(validator auth.Validator, policies authz.PolicyMap) func(htt
 			claims, err := validator.Validate(r.Context(), token)
 			if err != nil {
 				writeAuthError(w, err)
+				return
+			}
+
+			if !covered {
+				writeAuthError(w, auth.ErrPermissionDenied)
 				return
 			}
 

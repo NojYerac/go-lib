@@ -9,7 +9,7 @@ convenient package-based tracer helper.
 type Configuration struct {
     ExporterType string   `config:"exporter_type" validate:"oneof=stdout file otlp_http otlp_grpc noop"`
     FilePath     string   `config:"file_path" validate:"required_if=ExporterType file"`
-    OtlpEndpoint string   `config:"otlp_endpoint" validate:"required_if=ExporterType otlp_http otlp_grpc,omitempty,hostname_port"`
+    OtlpEndpoint string   `config:"otlp_endpoint" validate:"required_if=ExporterType otlp_http,required_if=ExporterType otlp_grpc,omitempty,hostname_port"`
     SampleRatio  float64  `config:"sample_ratio" validate:"gte=0,lte=1"`
     Insecure     *bool    `config:"insecure"`
     OtlpHeaders  string   `config:"otlp_headers" validate:"omitempty,key_value_list"`
