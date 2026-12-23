@@ -168,6 +168,7 @@ var _ = Describe("Auth middleware with encoded paths", func() {
 		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/open"), authz.Public())
 		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/items/{id}/status"), authz.Public())
 		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/items/{id}"), authz.RequireAny(testRole))
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/items/known/status"), authz.Public())
 
 		s = NewServer(
 			&Configuration{},
@@ -186,6 +187,7 @@ var _ = Describe("Auth middleware with encoded paths", func() {
 			Expect(w.Code).To(Equal(http.StatusUnauthorized))
 		},
 		Entry("encoded slash", "/api/items/x%2Fstatus"),
+		Entry("encoded slash spelling an exact key", "/api/items/known%2Fstatus"),
 		Entry("encoded question mark", "/api/open%3Fx"),
 		Entry("encoded hash", "/api/open%23x"),
 		Entry("encoded trailing space", "/api/open%20"),
@@ -225,5 +227,100 @@ var _ = Describe("Auth middleware and library endpoints", func() {
 		Entry("version", "/version"),
 		Entry("health", "/healthz"),
 		Entry("metrics", "/metrics"),
+	)
+})
+
+// A route takes only the entry written for it, not one whose path happens to
+// match the request.
+var _ = Describe("Auth middleware and other routes' policies", func() {
+	const adminRole = "admin"
+
+	var (
+		s       Server
+		stubVal *validatorStub
+	)
+
+	BeforeEach(func() {
+		stubVal = &validatorStub{claims: &auth.Claims{Subject: testSubject, Roles: []string{testRole}}}
+		policies := authz.NewPolicyMap()
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/users/{id}"), authz.Public())
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/{$}"), authz.Public())
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/docs"), authz.Public())
+		policies.Set("GET /api/docs/", authz.RequireAny(adminRole))
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/flags/{id}"), authz.RequireAny(testRole))
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/files/:path"), authz.Public())
+		policies.Set("GET /api/static/", authz.Public())
+		policies.Set("GET /api/assets/{path...}", authz.Public())
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/things/open"), authz.Public())
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/pages/"), authz.Public())
+		policies.Set(authz.HTTPOperation(http.MethodGet, "/api/flags/open"), authz.Public())
+		policies.Set("GET /api/flags/:id", authz.Public())
+
+		s = NewServer(
+			&Configuration{},
+			WithAuthMiddleware(stubVal, policies),
+			WithLogger(log.NewLogger(log.TestConfig)),
+		)
+		ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+		for _, pattern := range []string{
+			"GET /users/{id}", "GET /users/export",
+			"GET /{$}", "GET /secret", "GET /{name}",
+			"GET /docs", "GET /docs/",
+			"GET /flags/{id}", "GET /flags/export",
+			"GET /files/{path...}",
+			"GET /static/", "GET /assets/{path...}",
+			"GET /things/{id}", "GET /pages/",
+		} {
+			s.HandleFunc(pattern, ok)
+		}
+	})
+
+	get := func(target, authorization string) int {
+		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	DescribeTable("refuses a route that only resembles another route's entry",
+		func(target string) {
+			Expect(get(target, "")).To(Equal(http.StatusUnauthorized))
+			Expect(get(target, "Bearer mock-token")).To(Equal(http.StatusForbidden))
+		},
+		Entry("literal route beside a wildcard Public()", "/api/users/export"),
+		Entry("literal route beside a {$} Public()", "/api/secret"),
+		Entry("literal route beside a wildcard role entry", "/api/flags/export"),
+		Entry("subtree beside a literal Public()", "/api/docs/intro"),
+		Entry("multi wildcard beside a single wildcard", "/api/files/a"),
+		Entry("subtree whose entry lost its slash in HTTPOperation", "/api/pages/a"),
+		Entry("wildcard route sent the text of a {$} key", "/api/%7B$%7D"),
+	)
+
+	It("prefers a role requirement between two spellings of a route", func() {
+		Expect(get("/api/flags/42", "")).To(Equal(http.StatusUnauthorized))
+		Expect(get("/api/flags/42", "Bearer mock-token")).To(Equal(http.StatusOK))
+	})
+
+	It("keeps a subtree's role entry over a literal Public() entry", func() {
+		Expect(get("/api/docs/", "")).To(Equal(http.StatusUnauthorized))
+		Expect(get("/api/docs/", "Bearer mock-token")).To(Equal(http.StatusForbidden))
+		stubVal.claims.Roles = []string{adminRole}
+		Expect(get("/api/docs/", "Bearer mock-token")).To(Equal(http.StatusOK))
+	})
+
+	DescribeTable("applies the route's own entry",
+		func(target string) {
+			Expect(get(target, "")).To(Equal(http.StatusOK))
+		},
+		Entry("wildcard", "/api/users/42"),
+		Entry("{$}", "/api/"),
+		Entry("literal beside a subtree", "/api/docs"),
+		Entry("subtree", "/api/static/css/site.css"),
+		Entry("multi wildcard", "/api/assets/img/logo.png"),
+		Entry("exact path on a wildcard route", "/api/things/open"),
+		Entry("exact path over the pattern's role entry", "/api/flags/open"),
 	)
 })

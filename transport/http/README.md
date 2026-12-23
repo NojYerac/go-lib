@@ -37,12 +37,29 @@ Returns a server implementing:
 **Behaviour change:** a route with no policy used to run without
 authentication. Pass every route to `policies.VerifyCoverage` at startup.
 
-Policies are looked up by the request's method and path:
+A route takes only its own policy. The key's method must be the request's, and
+its path must be one of:
 
+- the pattern registered on this server, with the `/api` prefix. Literals must
+  equal literals and each wildcard must be the same kind: `{id}` (also `:id` or
+  `*`, names are ignored), `{path...}` or `{$}`.
+- the request's exact path, such as `/api/flags/me` on `/api/flags/{id}`. This
+  wins over the pattern.
+
+So:
+
+- A `Public()` entry for `/api/users/{id}` does not open a `/api/users/export`
+  route. That route needs its own entry.
+- A trailing slash matters. A subtree route `/api/docs/` needs the key
+  `"GET /api/docs/"`, which covers the whole subtree. `authz.HTTPOperation`
+  drops the slash, so write that key as a string.
 - `HEAD` needs its own policy, although `ServeMux` serves it from a `GET`
-  pattern. `VerifyCoverage` only checks the operations you pass it.
-- An encoded `/`, `?`, `#` or outer space in a path segment is not decoded for
-  the lookup, so it cannot select another route's policy.
+  pattern.
+
+`VerifyCoverage` only checks the operations you pass it, and it matches by path
+alone. It can report a route as covered that the middleware refuses, such as
+`/api/users/export` next to `/api/users/{id}`. Give every route an entry written
+as its pattern.
 
 The utility endpoints below do not pass through the middleware and need no
 policy.

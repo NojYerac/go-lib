@@ -22,7 +22,12 @@ upgrade:
   handlers get no claims.
 - HTTP `HEAD` requests need their own `HEAD` policy, even where a `GET` pattern
   serves them.
-- Check the map at startup, passing every route you expose:
+- Write each HTTP policy as the route's own pattern or an exact path. An entry
+  that only resembles the route is ignored, and a trailing slash matters. See
+  the [HTTP rules](./transport/http/README.md).
+- Check the map at startup, passing every route you expose. For HTTP,
+  `VerifyCoverage` matches by path alone, so it can pass a route that the
+  middleware refuses:
 
   ```go
   if err := policies.VerifyCoverage(routes...); err != nil {

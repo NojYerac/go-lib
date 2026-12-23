@@ -2,8 +2,6 @@ package http
 
 import (
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/nojyerac/go-lib/auth"
 	"github.com/nojyerac/go-lib/authz"
@@ -12,7 +10,9 @@ import (
 // WithAuthMiddleware authenticates and authorizes every route added with Handle
 // or HandleFunc. A route with no policy is refused: 401 without a valid token,
 // 403 with one. Only a route whose policy is authz.Public() runs without a token.
-// The server's own utility endpoints do not pass through the middleware.
+// A policy is a route's own if its path is the route's pattern or the request's
+// exact path. The server's own utility endpoints do not pass through the
+// middleware.
 func WithAuthMiddleware(validator auth.Validator, policies authz.PolicyMap) Option {
 	return WithMiddleware(authMiddleware(validator, policies))
 }
@@ -20,8 +20,8 @@ func WithAuthMiddleware(validator auth.Validator, policies authz.PolicyMap) Opti
 func authMiddleware(validator auth.Validator, policies authz.PolicyMap) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			operation := authz.HTTPOperation(r.Method, routedPath(r.URL))
-			if requirement, ok := policies.Requirement(operation); ok && requirement.IsPublic() {
+			requirement, covered := routedRequirement(policies, r)
+			if covered && requirement.IsPublic() {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -38,7 +38,12 @@ func authMiddleware(validator auth.Validator, policies authz.PolicyMap) func(htt
 				return
 			}
 
-			if err := policies.Authorize(claims, operation); err != nil {
+			if !covered {
+				writeAuthError(w, auth.ErrPermissionDenied)
+				return
+			}
+
+			if err := authz.Authorize(claims, requirement); err != nil {
 				writeAuthError(w, err)
 				return
 			}
@@ -47,22 +52,6 @@ func authMiddleware(validator auth.Validator, policies authz.PolicyMap) func(htt
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
-}
-
-// routedPath returns the path to look up a policy for, split into segments the
-// way ServeMux splits it. A segment stays encoded if decoding it would add a
-// "/", "?", "#" or outer space: the policy lookup would read those as structure
-// and could apply another route's policy, including its Public() marker.
-func routedPath(u *url.URL) string {
-	segments := strings.Split(u.EscapedPath(), "/")
-	for i, segment := range segments {
-		decoded, err := url.PathUnescape(segment)
-		if err != nil || strings.ContainsAny(decoded, "/?#") || strings.TrimSpace(decoded) != decoded {
-			continue
-		}
-		segments[i] = decoded
-	}
-	return strings.Join(segments, "/")
 }
 
 func writeAuthError(w http.ResponseWriter, err error) {

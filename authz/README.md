@@ -55,7 +55,9 @@ is still treated as satisfied by any caller (see Default-deny below).
 `if req, ok := Requirement(op); ok { Authorize(...) }` ran unmatched routes
 without any check (fail-open). Use `PolicyMap.Authorize` so unmatched routes
 are denied by default. The auth middleware in `transport/http` and
-`transport/grpc` does this; their READMEs list what is exempt.
+`transport/grpc` is default-deny too; their READMEs list what is exempt. The
+HTTP middleware is stricter than `Requirement`: it applies an entry only to the
+route it was written for.
 
 At startup, pass every route the service exposes to `VerifyCoverage`. It returns
 an error naming each route that has neither a policy nor `Public()`:
