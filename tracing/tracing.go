@@ -238,9 +238,11 @@ func (s *providerStarter) closeExporter() error {
 }
 
 type Configuration struct {
-	ExporterType string  `config:"exporter_type" validate:"oneof=stdout file otlp_http otlp_grpc noop"`
-	FilePath     string  `config:"file_path" validate:"required_if=ExporterType file"`
-	OtlpEndpoint string  `config:"otlp_endpoint" validate:"required_if=ExporterType otlp_http otlp_grpc,omitempty,hostname_port"` //nolint:lll // struct tags must be on one line
+	ExporterType string `config:"exporter_type" validate:"oneof=stdout file otlp_http otlp_grpc noop"`
+	FilePath     string `config:"file_path" validate:"required_if=ExporterType file"`
+	// OtlpEndpoint is the host:port of the collector, required by otlp_http and otlp_grpc. required_if takes
+	// field/value pairs and ANDs the pairs in one tag, so each exporter type needs its own required_if.
+	OtlpEndpoint string  `config:"otlp_endpoint" validate:"required_if=ExporterType otlp_http,required_if=ExporterType otlp_grpc,omitempty,hostname_port"` //nolint:lll // struct tags must be on one line
 	SampleRatio  float64 `config:"sample_ratio" validate:"gte=0,lte=1"`
 	// Insecure selects cleartext export for the otlp_http and otlp_grpc exporters.
 	// nil (unset) and true both mean cleartext, the historical default. Set it to
