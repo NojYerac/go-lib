@@ -3,6 +3,8 @@ package db_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
@@ -11,10 +13,19 @@ import (
 	"github.com/nojyerac/go-lib/log"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
+	"github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 const (
-	testColID = "id"
+	testColID  = "id"
+	testDriver = "sqlmock"
+	testDSN    = "testDB"
 )
 
 type testRow struct {
@@ -28,15 +39,15 @@ var _ = Describe("Database", func() {
 		cancel     context.CancelFunc
 		h          health.Checker
 	)
-	var _, sqlMock, err = sqlmock.NewWithDSN("testDB", sqlmock.MonitorPingsOption(true))
+	var _, sqlMock, err = sqlmock.NewWithDSN(testDSN, sqlmock.MonitorPingsOption(true))
 	if err != nil {
 		panic(err)
 	}
 	BeforeEach(func() {
 		ctx, cancel = context.WithCancel(context.Background())
 		config := NewConfiguration()
-		config.Driver = "sqlmock"
-		config.DBConnStr = "testDB"
+		config.Driver = testDriver
+		config.DBConnStr = testDSN
 		l := log.NewLogger(log.TestConfig)
 		opCtx = log.WithLogger(ctx, l)
 
@@ -141,6 +152,102 @@ var _ = Describe("Database", func() {
 				Expect(tx.Rollback(ctx)).To(Succeed())
 			})
 		})
+	})
+	Describe("operation logging", func() {
+		var (
+			db    Database
+			hook  *logtest.Hook
+			spans *tracetest.SpanRecorder
+			boom  = errors.New("boom")
+		)
+		BeforeEach(func() {
+			spans = tracetest.NewSpanRecorder()
+			previous := otel.GetTracerProvider()
+			otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
+			DeferCleanup(func() { otel.SetTracerProvider(previous) })
+
+			var logger *logrus.Logger
+			logger, hook = logtest.NewNullLogger()
+			logger.SetLevel(logrus.DebugLevel)
+			opCtx = log.WithLogger(ctx, logger)
+
+			config := NewConfiguration()
+			config.Driver = testDriver
+			config.DBConnStr = testDSN
+			sqlMock.ExpectPing()
+			db = NewDatabase(config)
+			Expect(db.Open(ctx)).To(Succeed())
+		})
+		begin := func() Tx {
+			sqlMock.ExpectBegin()
+			tx, err := db.Begin(opCtx)
+			Expect(err).NotTo(HaveOccurred())
+			return tx
+		}
+
+		DescribeTable("reports a failed operation",
+			func(op string, fail func() error) {
+				Expect(fail()).To(MatchError(boom))
+
+				entry := hook.LastEntry()
+				Expect(entry.Level).To(Equal(logrus.ErrorLevel))
+				Expect(entry.Message).To(Equal("database operation failed"))
+				Expect(entry.Data).To(HaveKeyWithValue("db.operation", op))
+				Expect(entry.Data).To(HaveKeyWithValue(logrus.ErrorKey, MatchError(boom)))
+
+				ended := spans.Ended()
+				span := ended[len(ended)-1]
+				Expect(span.Name()).To(Equal(op))
+				Expect(span.Status()).To(Equal(sdktrace.Status{Code: codes.Error, Description: "boom"}))
+			},
+			Entry("Select", "Select", func() error {
+				sqlMock.ExpectQuery("SELECT").WillReturnError(boom)
+				return db.Select(opCtx, &[]testRow{}, "SELECT")
+			}),
+			Entry("Get", "Get", func() error {
+				sqlMock.ExpectQuery("SELECT").WillReturnError(boom)
+				return db.Get(opCtx, &testRow{}, "SELECT")
+			}),
+			Entry("Exec", "Exec", func() error {
+				sqlMock.ExpectExec("DELETE").WillReturnError(boom)
+				_, err := db.Exec(opCtx, "DELETE")
+				return err
+			}),
+			Entry("Query", "Query", func() error {
+				sqlMock.ExpectQuery("SELECT").WillReturnError(boom)
+				rows, err := db.Query(opCtx, "SELECT")
+				Expect(rows).To(BeNil())
+				return err
+			}),
+			Entry("Begin", "Begin", func() error {
+				sqlMock.ExpectBegin().WillReturnError(boom)
+				_, err := db.Begin(opCtx)
+				return err
+			}),
+			Entry("Commit", "Commit", func() error {
+				tx := begin()
+				sqlMock.ExpectCommit().WillReturnError(boom)
+				return tx.Commit(opCtx)
+			}),
+			Entry("Rollback", "Rollback", func() error {
+				tx := begin()
+				sqlMock.ExpectRollback().WillReturnError(boom)
+				return tx.Rollback(opCtx)
+			}),
+		)
+
+		DescribeTable("logs the result of an Exec",
+			func(result driver.Result, logged types.GomegaMatcher) {
+				sqlMock.ExpectExec("DELETE").WillReturnResult(result)
+				_, err := db.Exec(opCtx, "DELETE")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(hook.LastEntry().Message).To(Equal("database operation succeeded"))
+				Expect(hook.LastEntry().Data).To(HaveKeyWithValue("db.result", logged))
+				Expect(spans.Ended()[len(spans.Ended())-1].Status().Code).To(Equal(codes.Unset))
+			},
+			Entry("as the number of rows affected", sqlmock.NewResult(0, 3), Equal(int64(3))),
+			Entry("as nil without a row count", sqlmock.NewErrorResult(errors.New("no count")), BeNil()),
+		)
 	})
 	Describe("Close", func() {
 		It("closes", func() {
