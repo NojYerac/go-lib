@@ -236,6 +236,34 @@ var _ = Describe("Database", func() {
 			}),
 		)
 
+		DescribeTable("does not report a normal outcome as a failure",
+			func(op string, expected error, run func() error) {
+				// The caller gets the error unchanged.
+				Expect(run()).To(BeIdenticalTo(expected))
+
+				entry := hook.LastEntry()
+				Expect(entry.Level).To(Equal(logrus.DebugLevel))
+				Expect(entry.Message).To(Equal("database operation completed"))
+				Expect(entry.Data).To(HaveKeyWithValue("db.operation", op))
+				Expect(entry.Data).To(HaveKeyWithValue(logrus.ErrorKey, BeIdenticalTo(expected)))
+
+				ended := spans.Ended()
+				span := ended[len(ended)-1]
+				Expect(span.Name()).To(Equal(op))
+				Expect(span.Status().Code).To(Equal(codes.Unset))
+			},
+			Entry("Get with no matching row", "Get", sql.ErrNoRows, func() error {
+				sqlMock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{testColID}))
+				return db.Get(opCtx, &testRow{}, "SELECT")
+			}),
+			Entry("Rollback after a failed Commit", "Rollback", sql.ErrTxDone, func() error {
+				tx := begin()
+				sqlMock.ExpectCommit().WillReturnError(boom)
+				Expect(tx.Commit(opCtx)).To(MatchError(boom))
+				return tx.Rollback(opCtx)
+			}),
+		)
+
 		DescribeTable("logs the result of an Exec",
 			func(result driver.Result, logged types.GomegaMatcher) {
 				sqlMock.ExpectExec("DELETE").WillReturnResult(result)

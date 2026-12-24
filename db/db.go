@@ -112,6 +112,13 @@ type data struct {
 	o  *options
 }
 
+// isFailure reports whether err means the operation failed. sql.ErrNoRows (nothing
+// matched) and sql.ErrTxDone (the transaction is already over, as for a Rollback
+// after a failed Commit) are normal outcomes that callers check for.
+func isFailure(err error) bool {
+	return err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, sql.ErrTxDone)
+}
+
 // start begins the span and timer for an operation. The returned function must be
 // called once the operation is over, with its result and error. Defer it inside a
 // closure: `defer deferFunc(result, err)` would capture both before they are set.
@@ -125,7 +132,8 @@ func (d *data) start(
 	start := time.Now()
 	deferFunc = func(result interface{}, err error) {
 		latentcy := time.Since(start)
-		if err != nil {
+		failed := isFailure(err)
+		if failed {
 			span.SetStatus(codes.Error, err.Error())
 		}
 		span.End()
@@ -141,11 +149,14 @@ func (d *data) start(
 			"db.args":      args,
 			"db.result":    result,
 		})
-		if err != nil {
+		switch {
+		case failed:
 			logEntry.WithError(err).Error("database operation failed")
-			return
+		case err != nil:
+			logEntry.WithError(err).Debug("database operation completed")
+		default:
+			logEntry.Debug("database operation succeeded")
 		}
-		logEntry.Debug("database operation succeeded")
 	}
 	return ctx, deferFunc
 }
