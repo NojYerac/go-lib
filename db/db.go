@@ -79,8 +79,8 @@ func (db *database) Close() error {
 
 // Begin starts a transaction
 func (db *database) Begin(parentCtx context.Context) (txx Tx, err error) {
-	ctx, deferFunc := db.start(parentCtx, "Begin", "", nil, nil)
-	defer deferFunc(err)
+	ctx, deferFunc := db.start(parentCtx, "Begin", "", nil)
+	defer func() { deferFunc(nil, err) }()
 	db.o.l.Debug("begin transaction")
 	tx, err := db.conn.BeginTxx(ctx, nil)
 	if err != nil {
@@ -112,16 +112,18 @@ type data struct {
 	o  *options
 }
 
+// start begins the span and timer for an operation. The returned function must be
+// called once the operation is over, with its result and error. Defer it inside a
+// closure: `defer deferFunc(result, err)` would capture both before they are set.
 func (d *data) start(
 	parentCtx context.Context,
 	op, query string,
 	args []interface{},
-	dest interface{},
-) (ctx context.Context, deferFunc func(error)) {
+) (ctx context.Context, deferFunc func(result interface{}, err error)) {
 	logger := log.FromContext(parentCtx)
 	ctx, span := d.o.t.Start(parentCtx, op)
 	start := time.Now()
-	deferFunc = func(err error) {
+	deferFunc = func(result interface{}, err error) {
 		latentcy := time.Since(start)
 		if err != nil {
 			span.SetStatus(codes.Error, err.Error())
@@ -137,7 +139,7 @@ func (d *data) start(
 			"db.latency":   latentcy,
 			"db.query":     query,
 			"db.args":      args,
-			"db.result":    dest,
+			"db.result":    result,
 		})
 		if err != nil {
 			logEntry.WithError(err).Error("database operation failed")
@@ -154,8 +156,8 @@ func (d *data) Select(
 	query string,
 	args ...interface{},
 ) (err error) {
-	ctx, deferFunc := d.start(parentCtx, "Select", query, args, dest)
-	defer deferFunc(err)
+	ctx, deferFunc := d.start(parentCtx, "Select", query, args)
+	defer func() { deferFunc(dest, err) }()
 	err = sqlx.SelectContext(ctx, d.eq, dest, query, args...)
 	return
 }
@@ -166,8 +168,8 @@ func (d *data) Get(
 	query string,
 	args ...interface{},
 ) (err error) {
-	ctx, deferFunc := d.start(parentCtx, "Get", query, args, dest)
-	defer deferFunc(err)
+	ctx, deferFunc := d.start(parentCtx, "Get", query, args)
+	defer func() { deferFunc(dest, err) }()
 	err = sqlx.GetContext(ctx, d.eq, dest, query, args...)
 	return
 }
@@ -177,10 +179,23 @@ func (d *data) Exec(
 	query string,
 	args ...interface{},
 ) (res sql.Result, err error) {
-	ctx, deferFunc := d.start(parentCtx, "Exec", query, args, res)
-	defer deferFunc(err)
+	ctx, deferFunc := d.start(parentCtx, "Exec", query, args)
+	defer func() { deferFunc(rowsAffected(res), err) }()
 	res, err = d.eq.ExecContext(ctx, query, args...)
 	return
+}
+
+// rowsAffected is the loggable part of an Exec result; a sql.Result itself only
+// holds driver internals. It is nil if there is no result or no row count.
+func rowsAffected(res sql.Result) interface{} {
+	if res == nil {
+		return nil
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil
+	}
+	return n
 }
 
 func (d *data) Query(
@@ -188,8 +203,9 @@ func (d *data) Query(
 	query string,
 	args ...interface{},
 ) (rows *sqlx.Rows, err error) {
-	ctx, deferFunc := d.start(parentCtx, "Query", query, args, rows)
-	defer deferFunc(err)
+	ctx, deferFunc := d.start(parentCtx, "Query", query, args)
+	// The rows are unread at this point, so there is no result to log.
+	defer func() { deferFunc(nil, err) }()
 	rows, err = d.eq.QueryxContext(ctx, query, args...)
 	return
 }
@@ -208,15 +224,15 @@ type transaction struct {
 }
 
 func (t *transaction) Commit(ctx context.Context) (err error) {
-	_, deferFunc := t.start(ctx, "Commit", "", nil, nil)
-	defer deferFunc(err)
+	_, deferFunc := t.start(ctx, "Commit", "", nil)
+	defer func() { deferFunc(nil, err) }()
 	err = t.tx.Commit()
 	return
 }
 
 func (t *transaction) Rollback(ctx context.Context) (err error) {
-	_, deferFunc := t.start(ctx, "Rollback", "", nil, nil)
-	defer deferFunc(err)
+	_, deferFunc := t.start(ctx, "Rollback", "", nil)
+	defer func() { deferFunc(nil, err) }()
 	err = t.tx.Rollback()
 	return
 }
