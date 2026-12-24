@@ -112,11 +112,19 @@ type data struct {
 	o  *options
 }
 
-// isFailure reports whether err means the operation failed. sql.ErrNoRows (nothing
-// matched) and sql.ErrTxDone (the transaction is already over, as for a Rollback
-// after a failed Commit) are normal outcomes that callers check for.
-func isFailure(err error) bool {
-	return err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, sql.ErrTxDone)
+// isFailure reports whether err from op means the operation failed. sql.ErrNoRows
+// (nothing matched) is a normal outcome of every operation. sql.ErrTxDone (the
+// transaction is already over) is normal only for Rollback, as after a failed
+// Commit; from any other operation it can mean the work did not happen.
+func isFailure(op string, err error) bool {
+	switch {
+	case err == nil, errors.Is(err, sql.ErrNoRows):
+		return false
+	case errors.Is(err, sql.ErrTxDone):
+		return op != "Rollback"
+	default:
+		return true
+	}
 }
 
 // start begins the span and timer for an operation. The returned function must be
@@ -132,7 +140,7 @@ func (d *data) start(
 	start := time.Now()
 	deferFunc = func(result interface{}, err error) {
 		latentcy := time.Since(start)
-		failed := isFailure(err)
+		failed := isFailure(op, err)
 		if failed {
 			span.SetStatus(codes.Error, err.Error())
 		}

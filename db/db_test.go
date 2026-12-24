@@ -264,6 +264,65 @@ var _ = Describe("Database", func() {
 			}),
 		)
 
+		rolledBack := func() Tx {
+			tx := begin()
+			sqlMock.ExpectRollback()
+			Expect(tx.Rollback(opCtx)).To(Succeed())
+			return tx
+		}
+
+		DescribeTable("reports ErrTxDone as a failure outside Rollback",
+			func(op string, run func() error) {
+				// The caller gets the error unchanged.
+				Expect(run()).To(BeIdenticalTo(sql.ErrTxDone))
+
+				entry := hook.LastEntry()
+				Expect(entry.Level).To(Equal(logrus.ErrorLevel))
+				Expect(entry.Message).To(Equal("database operation failed"))
+				Expect(entry.Data).To(HaveKeyWithValue("db.operation", op))
+				Expect(entry.Data).To(HaveKeyWithValue(logrus.ErrorKey, BeIdenticalTo(sql.ErrTxDone)))
+
+				ended := spans.Ended()
+				span := ended[len(ended)-1]
+				Expect(span.Name()).To(Equal(op))
+				Expect(span.Status()).To(Equal(sdktrace.Status{
+					Code:        codes.Error,
+					Description: sql.ErrTxDone.Error(),
+				}))
+			},
+			Entry("Commit after the Begin context is canceled", "Commit", func() error {
+				beginCtx, cancelBegin := context.WithCancel(opCtx)
+				defer cancelBegin()
+				sqlMock.ExpectBegin()
+				tx, err := db.Begin(beginCtx)
+				Expect(err).NotTo(HaveOccurred())
+
+				// database/sql rolls back and discards the connection in the
+				// background. Until the rollback, Commit returns context.Canceled
+				// instead; waiting for the close too keeps it out of the next spec.
+				sqlMock.ExpectRollback()
+				sqlMock.ExpectClose()
+				cancelBegin()
+				Eventually(sqlMock.ExpectationsWereMet).Should(Succeed())
+				return tx.Commit(opCtx)
+			}),
+			Entry("Select on a finished transaction", "Select", func() error {
+				return rolledBack().Select(opCtx, &[]testRow{}, "SELECT")
+			}),
+			Entry("Get on a finished transaction", "Get", func() error {
+				return rolledBack().Get(opCtx, &testRow{}, "SELECT")
+			}),
+			Entry("Exec on a finished transaction", "Exec", func() error {
+				_, err := rolledBack().Exec(opCtx, "DELETE")
+				return err
+			}),
+			Entry("Query on a finished transaction", "Query", func() error {
+				rows, err := rolledBack().Query(opCtx, "SELECT")
+				Expect(rows).To(BeNil())
+				return err
+			}),
+		)
+
 		DescribeTable("logs the result of an Exec",
 			func(result driver.Result, logged types.GomegaMatcher) {
 				sqlMock.ExpectExec("DELETE").WillReturnResult(result)
