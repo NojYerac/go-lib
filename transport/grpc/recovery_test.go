@@ -72,8 +72,9 @@ func expectRecovered(err error) {
 }
 
 // expectPanicLogged checks that exactly one log entry carries the panic value,
-// and that it is the recovery handler's entry with the panicking stack.
-func expectPanicLogged(method, stackFile string) {
+// and that it is the recovery handler's entry with the panicking stack. It
+// returns that entry.
+func expectPanicLogged(method, stackFile string) map[string]any {
 	GinkgoHelper()
 	var entries []map[string]any
 	for _, line := range strings.Split(b.String(), "\n") {
@@ -92,6 +93,7 @@ func expectPanicLogged(method, stackFile string) {
 		HaveKeyWithValue("grpc.method", method),
 		HaveKeyWithValue("stack", ContainSubstring(stackFile)),
 	))
+	return entries[0]
 }
 
 func callUnary(ctx context.Context, c pb.EchoClient, msg string) error {
