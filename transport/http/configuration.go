@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/nojyerac/go-lib/health"
 	"github.com/sirupsen/logrus"
@@ -24,6 +25,18 @@ func WithHealthChecker(h health.Checker) Option {
 func WithMetricsHandler(mh http.Handler) Option {
 	return func(s *server) {
 		s.metricsHandler = mh
+	}
+}
+
+// WithReadHeaderTimeout sets how long Listen and ListenAndServe wait for a
+// client to send the request headers. The default is 10 seconds, which zero or a
+// negative duration leaves in place. It has no effect on a server passed to
+// transport.WithHTTP, which uses transport.Configuration.ReadHeaderTimeout.
+func WithReadHeaderTimeout(d time.Duration) Option {
+	return func(s *server) {
+		if d > 0 {
+			s.readHeaderTimeout = d
+		}
 	}
 }
 
