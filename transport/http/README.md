@@ -24,6 +24,10 @@ Returns a server implementing:
 - `WithLogger(logrus.FieldLogger)`
 - `WithMiddleware(func(http.Handler) http.Handler)`
 - `WithAuthMiddleware(auth.Validator, authz.PolicyMap)`
+- `WithReadHeaderTimeout(time.Duration)`: how long `Listen` and
+  `ListenAndServe` wait for request headers. The default is 10s; zero or a
+  negative value keeps it. Under `transport.Server`, set
+  `transport.Configuration.ReadHeaderTimeout` instead.
 
 `WithAuthMiddleware` applies to every route added with `Handle` or
 `HandleFunc`, and is default-deny:

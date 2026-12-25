@@ -44,7 +44,9 @@ type Configuration struct {
 	// after ShutdownTimeout has expired. The default is 1 second.
 	ForceStopTimeout time.Duration `config:"force_stop_timeout" validate:"min=0s"`
 	// ReadHeaderTimeout is how long the HTTP server waits for a client to send
-	// the request headers. The default is 10 seconds.
+	// the request headers. It also limits how long a new connection may take to
+	// show whether it speaks HTTP or gRPC, the TLS handshake included. The
+	// default is 10 seconds.
 	ReadHeaderTimeout time.Duration `config:"read_header_timeout" validate:"min=0s"`
 }
 
@@ -107,24 +109,24 @@ func getListener(target string, config *Configuration) (net.Listener, error) {
 	})
 }
 
-// NewServer returns a Server that listens as config says. It copies config, so
-// later changes to it have no effect.
+// NewServer returns a Server that listens as config says, or on the listener
+// given to WithListener. It copies config, so later changes to it have no effect.
 func NewServer(config *Configuration, opts ...Option) (Server, error) {
 	resolved, err := config.withDefaultTimeouts()
 	if err != nil {
 		return nil, err
 	}
-	target := net.JoinHostPort(config.Hostname, config.Port)
-	listener, err := getListener(target, config)
-	if err != nil {
-		return nil, err
-	}
 	s := &server{
-		config:   resolved,
-		listener: listener,
+		config: resolved,
 	}
 	for _, applyOpt := range opts {
 		applyOpt(s)
+	}
+	if s.listener == nil {
+		target := net.JoinHostPort(config.Hostname, config.Port)
+		if s.listener, err = getListener(target, config); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -143,6 +145,9 @@ func WithGRPC(g *grpc.Server) Option {
 	}
 }
 
+// WithListener makes the server accept connections from l instead of listening
+// on the configured address. l is used as it is: the TLS settings of the
+// Configuration are not applied to it.
 func WithListener(l net.Listener) Option {
 	return func(s *server) {
 		s.listener = l
@@ -164,6 +169,9 @@ func (s *server) Start(ctx context.Context) error {
 	logger := log.FromContext(ctx)
 
 	m := cmux.New(s.listener)
+	// A connection that does not send enough to be matched is closed. Without a
+	// limit it would stay open, and keep m.Serve from returning.
+	m.SetReadTimeout(s.config.ReadHeaderTimeout)
 
 	// Register gRPC matcher first (more specific)
 	if s.grpcServer != nil {
@@ -183,8 +191,8 @@ func (s *server) Start(ctx context.Context) error {
 	muxErr := make(chan error, 1)
 	go func() { muxErr <- m.Serve() }()
 
-	// m.Serve is not awaited after a cancel: it does not return while a
-	// connection that has sent nothing is still open.
+	// m.Serve is not awaited after a cancel: it does not return until every
+	// unmatched connection has been closed, which can take ReadHeaderTimeout.
 	var err error
 	select {
 	case err = <-muxErr:

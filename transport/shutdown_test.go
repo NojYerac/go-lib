@@ -205,7 +205,13 @@ var _ = Describe("transport shutdown", func() {
 		DeferCleanup(conn.Close)
 		_, err = conn.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
 		Expect(err).NotTo(HaveOccurred())
-		time.Sleep(100 * time.Millisecond)
+		// Only the gRPC server writes to this connection, and its first frame is
+		// SETTINGS (type 4): once that arrives, the handshake has begun.
+		header := make([]byte, 9)
+		Expect(conn.SetReadDeadline(time.Now().Add(3 * time.Second))).To(Succeed())
+		_, err = io.ReadFull(conn, header)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(header[3]).To(Equal(byte(4)))
 
 		cancel()
 		Consistently(started, 1500*time.Millisecond).ShouldNot(Receive())

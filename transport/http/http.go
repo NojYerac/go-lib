@@ -23,6 +23,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+const defaultReadHeaderTimeout = 10 * time.Second
+
 type Server interface {
 	ListenAndServe(addr string) error
 	Listen(net.Listener) error
@@ -40,6 +42,8 @@ type server struct {
 	apiPrefix      string
 	mux            *http.ServeMux
 	h              health.Checker
+
+	readHeaderTimeout time.Duration
 }
 
 func (s *server) Handle(pattern string, handler http.Handler) {
@@ -62,7 +66,7 @@ func (s *server) ListenAndServe(addr string) error {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           s.mux,
-		ReadHeaderTimeout: time.Second * 10,
+		ReadHeaderTimeout: s.readHeaderTimeout,
 	}
 	return srv.ListenAndServe()
 }
@@ -70,7 +74,7 @@ func (s *server) ListenAndServe(addr string) error {
 func (s *server) Listen(l net.Listener) error {
 	srv := &http.Server{
 		Handler:           s.mux,
-		ReadHeaderTimeout: time.Second * 10,
+		ReadHeaderTimeout: s.readHeaderTimeout,
 	}
 	return srv.Serve(l)
 }
@@ -95,6 +99,8 @@ func NewServer(c *Configuration, opts ...Option) Server {
 		mux:        mux,
 		middleware: make([]func(http.Handler) http.Handler, 0),
 		apiPrefix:  "/api",
+
+		readHeaderTimeout: defaultReadHeaderTimeout,
 	}
 	for _, applyOpt := range opts {
 		applyOpt(s)

@@ -14,6 +14,7 @@ import (
 	"github.com/nojyerac/go-lib/log"
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
@@ -220,14 +221,20 @@ func streamServerRecoveryInterceptor() grpc.StreamServerInterceptor {
 // recoverPanic logs a recovered panic and reports it as codes.Internal with a
 // generic message, so the value and stack stay on the server. The
 // go-grpc-middleware v2 default instead returns codes.Unknown and sends the
-// stack trace to the client.
+// stack trace to the client. The entry carries the trace and span IDs of a
+// valid span in ctx, so that it can be matched to the failed call.
 func recoverPanic(ctx context.Context, p any) error {
 	method, _ := grpc.Method(ctx)
-	grpcLogger.WithFields(logrus.Fields{
+	fields := logrus.Fields{
 		"grpc.method": method,
 		"panic":       fmt.Sprint(p),
 		"stack":       string(debug.Stack()),
-	}).Error("recovered from panic in gRPC server")
+	}
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		fields["traceID"] = sc.TraceID().String()
+		fields["spanID"] = sc.SpanID().String()
+	}
+	grpcLogger.WithFields(fields).Error("recovered from panic in gRPC server")
 	return status.Error(codes.Internal, panicMessage)
 }
 
