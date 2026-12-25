@@ -233,13 +233,17 @@ server := transportgrpc.NewServer(func(s *grpc.Server) {
 ```go
 import "github.com/nojyerac/go-lib/auth"
 
-validator := auth.NewJWTValidator(&auth.Config{
-  Issuer:     "myapp",
-  Audience:   "api",
-  HMACSecret: "secret-key",
-})
+cfg := auth.NewConfiguration()
+cfg.Issuer = "myapp"
+cfg.Audience = "api"
+cfg.HMACSecret = os.Getenv("AUTH_HMAC_SECRET")
 
-claims, err := validator.ValidateToken(tokenString)
+validator := auth.NewValidator(cfg)
+claims, err := validator.Validate(ctx, tokenString)
+if err != nil {
+  return err // auth.HTTPStatus(err) and auth.GRPCCode(err) map it
+}
+ctx = auth.WithClaims(ctx, claims)
 ```
 
 ### Authorization
@@ -247,14 +251,18 @@ claims, err := validator.ValidateToken(tokenString)
 **[authz](./authz/README.md)** - Role-based access control with policy enforcement.
 
 ```go
-import "github.com/nojyerac/go-lib/authz"
+import (
+  "github.com/nojyerac/go-lib/auth"
+  "github.com/nojyerac/go-lib/authz"
+)
 
-policies := map[string]authz.Policy{
-  "/api/admin": {RequiredRoles: []string{"admin"}},
+policies := authz.NewPolicyMap()
+policies.Set(authz.HTTPOperation("GET", "/api/admin"), authz.RequireAny("admin"))
+
+claims, _ := auth.FromContext(ctx) // nil claims fail a role requirement
+if err := policies.Authorize(claims, authz.HTTPOperation("GET", "/api/admin")); err != nil {
+  return err // auth.ErrPermissionDenied, also for operations with no policy
 }
-
-enforcer := authz.NewEnforcer(policies)
-allowed := enforcer.Enforce("/api/admin", userRoles)
 ```
 
 ### Database
