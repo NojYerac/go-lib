@@ -112,12 +112,16 @@ loader.InitAndValidate()
 **[log](./log/README.md)** - Structured logging with context support (logrus-based).
 
 ```go
-import "github.com/nojyerac/go-lib/log"
+import (
+  "context"
+
+  "github.com/nojyerac/go-lib/log"
+)
 
 logger := log.NewLogger(log.NewConfiguration())
 logger.Info("service started")
 
-ctx := log.WithFields(context.Background(), log.Fields{"user_id": "123"})
+ctx := log.WithLogger(context.Background(), logger.WithField("user_id", "123"))
 log.FromContext(ctx).Info("user action")
 ```
 
@@ -129,10 +133,10 @@ log.FromContext(ctx).Info("user action")
 import "github.com/nojyerac/go-lib/health"
 
 checker := health.NewChecker(health.NewConfiguration())
-checker.RegisterCheck("database", dbHealthCheck)
+checker.Register("database", dbHealthCheck) // func(context.Context) error
 go checker.Start(context.Background())
 
-// Serves /health endpoint automatically
+// Pass checker to transporthttp.WithHealthChecker to serve /healthz
 ```
 
 ### Metrics
@@ -142,13 +146,20 @@ go checker.Start(context.Background())
 ```go
 import "github.com/nojyerac/go-lib/metrics"
 
-provider, handler, _ := metrics.NewMetricProvider()
+provider, handler, err := metrics.NewMetricProvider()
+if err != nil {
+  return err
+}
 metrics.SetGlobal(provider)
 
-counter := provider.Counter("requests_total", "Total requests")
-counter.Inc()
+// provider is an OpenTelemetry MeterProvider; create instruments from a Meter
+counter, err := metrics.MeterForPackage().Int64Counter("jobs_processed")
+if err != nil {
+  return err
+}
+counter.Add(ctx, 1)
 
-// handler serves /metrics endpoint
+// Pass handler to transporthttp.WithMetricsHandler to serve /metrics
 ```
 
 ### Tracing
@@ -196,7 +207,7 @@ server := transporthttp.NewServer(
   transporthttp.WithLogger(logger),
   transporthttp.WithHealthChecker(checker),
 )
-server.HandleFunc("GET /api/users", handleUsers)
+server.HandleFunc("GET /users", handleUsers) // served at GET /api/users
 ```
 
 ### gRPC Transport
@@ -204,13 +215,15 @@ server.HandleFunc("GET /api/users", handleUsers)
 **[transport/grpc](./transport/grpc/README.md)** - gRPC server with interceptors for auth, logging, and metrics.
 
 ```go
-import transportgrpc "github.com/nojyerac/go-lib/transport/grpc"
-
-server := transportgrpc.NewServer(
-  transportgrpc.NewConfiguration(),
-  transportgrpc.WithLogger(logger),
+import (
+  transportgrpc "github.com/nojyerac/go-lib/transport/grpc"
+  "google.golang.org/grpc"
 )
-// Register your gRPC services...
+
+transportgrpc.SetLogger(logger) // before the first NewServer or ClientConn call
+server := transportgrpc.NewServer(func(s *grpc.Server) {
+  // Register your gRPC services on s
+})
 ```
 
 ### Authentication
@@ -259,23 +272,36 @@ if err := policies.Authorize(claims, authz.HTTPOperation("GET", "/api/admin")); 
 ```go
 import "github.com/nojyerac/go-lib/db"
 
-dbConn := db.NewConnection(&db.Config{
-  Host:     "localhost",
-  Port:     5432,
-  Database: "myapp",
-})
-conn, _ := dbConn.Connect(context.Background())
+// Register a driver in your main package: import _ "github.com/lib/pq"
+cfg := db.NewConfiguration()
+cfg.DBConnStr = os.Getenv("DATABASE_URL")
+
+conn := db.NewDatabase(cfg)
+if err := conn.Open(ctx); err != nil {
+  return err
+}
+defer conn.Close()
 ```
 
 ### Audit Logging
 
-**[audit](./audit/README.md)** - Transaction-safe audit trail for mutations.
+**[audit](./audit/README.md)** - Audit events for mutations, written to stdout or sent over HTTP.
 
 ```go
 import "github.com/nojyerac/go-lib/audit"
 
-logger := audit.NewLogger(db, "users")
-logger.Log(ctx, tx, "UPDATE", userID, oldValue, newValue)
+cfg := audit.NewConfiguration()
+cfg.AuditLoggerType = "stdout" // the default, "noop", discards events
+
+logger, err := audit.NewAuditLogger(cfg)
+if err != nil {
+  return err
+}
+
+// actorID must be a version 4 UUID; before and after are map[string]any
+if err := logger.LogChange(ctx, actorID, "user.update", before, after); err != nil {
+  return err
+}
 ```
 
 ### Versioning
@@ -286,8 +312,8 @@ logger.Log(ctx, tx, "UPDATE", userID, oldValue, newValue)
 import "github.com/nojyerac/go-lib/version"
 
 version.SetServiceName("myapp")
-version.SetVersion("1.2.3")
-info := version.GetInfo()
+version.SetSemVer("1.2.3")
+info := version.GetVersion()
 ```
 
 ## Roadmap
