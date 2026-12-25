@@ -33,7 +33,7 @@ type Configuration struct {
 |---|---|---|---|
 | `ShutdownTimeout` | `shutdown_timeout` | 15s | the wait for in-flight requests after the context is canceled |
 | `ForceStopTimeout` | `force_stop_timeout` | 1s | the further wait for the gRPC server to stop once `ShutdownTimeout` has expired |
-| `ReadHeaderTimeout` | `read_header_timeout` | 10s | the wait for a client to send HTTP request headers |
+| `ReadHeaderTimeout` | `read_header_timeout` | 10s | the wait for a client to send HTTP request headers, and for a new connection to show whether it speaks HTTP or gRPC (TLS handshake included) |
 
 A field left at zero has its default, also in a `Configuration` built by hand. A
 negative value is rejected by the config loader and by `NewServer`.
@@ -46,7 +46,8 @@ number is read as nanoseconds.
 - `NewServer(config, opts...) (Server, error)`
 - `WithHTTP(http.Server)`
 - `WithGRPC(*grpc.Server)`
-- `WithListener(net.Listener)`
+- `WithListener(net.Listener)`: used instead of the configured address, as it
+  is (the TLS settings are not applied to it)
 - `Server.Start(context.Context) error`
 
 `Start` blocks until context cancellation. It then stops accepting connections
